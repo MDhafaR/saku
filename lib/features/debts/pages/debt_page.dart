@@ -74,7 +74,7 @@ class DebtPage extends StatelessWidget {
                 child: allDebts.isEmpty
                     ? _buildEmptyState(context)
                     : SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 120.h),
+                        padding: EdgeInsets.fromLTRB(20.w, 0, 20.w, 150.h),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

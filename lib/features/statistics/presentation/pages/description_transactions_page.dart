@@ -106,7 +106,7 @@ class _DescriptionTransactionsPageState
       _activeKeywords = Set<String>.from(widget.initialKeywords!);
     } else {
       final clean = widget.description.trim().toLowerCase();
-      _activeKeywords = clean.isNotEmpty ? {clean} : {'transaksi'};
+      _activeKeywords = clean.isNotEmpty ? {clean} : {widget.categoryName.trim().toLowerCase()};
     }
     _loadAllCategoryTransactions();
   }
@@ -135,10 +135,19 @@ class _DescriptionTransactionsPageState
   bool _matchesKeywords(Transaction tx, Set<String> keywords) {
     if (keywords.isEmpty) return true;
     final desc = tx.description.toLowerCase().trim();
+    final note = (tx.note ?? '').toLowerCase().trim();
+    final catName = widget.categoryName.toLowerCase().trim();
+    final effectiveDesc = desc.isNotEmpty ? desc : (note.isNotEmpty ? note : catName);
+
     for (final kw in keywords) {
       final cleanKw = kw.toLowerCase().trim();
-      if (cleanKw.isNotEmpty && desc.contains(cleanKw)) {
-        return true;
+      if (cleanKw.isNotEmpty) {
+        if (effectiveDesc.contains(cleanKw) || (note.isNotEmpty && note.contains(cleanKw))) {
+          return true;
+        }
+        if (cleanKw == catName && desc.isEmpty) {
+          return true;
+        }
       }
     }
     return false;

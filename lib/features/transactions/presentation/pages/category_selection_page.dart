@@ -102,9 +102,23 @@ class _CategorySelectionPageState extends State<CategorySelectionPage> {
                           decoration: BoxDecoration(
                             color: Theme.of(context).colorScheme.surface,
                             borderRadius: BorderRadius.circular(16.r),
+                            border: Theme.of(context).brightness == Brightness.dark
+                                ? Border.all(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .outlineVariant
+                                        .withValues(alpha: 0.25),
+                                    width: 1,
+                                  )
+                                : null,
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.05),
+                                color: Colors.black.withValues(
+                                  alpha: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? 0.2
+                                      : 0.05,
+                                ),
                                 blurRadius: 6,
                                 offset: const Offset(0, 2),
                               ),
@@ -166,8 +180,16 @@ class _CategorySelectionPageState extends State<CategorySelectionPage> {
           );
           _loadCategories();
         },
-        backgroundColor: const Color(0xFF111111),
-        child: Icon(Icons.add, color: Colors.white, size: 24.sp),
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? Theme.of(context).colorScheme.primary
+            : const Color(0xFF111111),
+        child: Icon(
+          Icons.add,
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.black
+              : Colors.white,
+          size: 24.sp,
+        ),
       ),
     );
   }

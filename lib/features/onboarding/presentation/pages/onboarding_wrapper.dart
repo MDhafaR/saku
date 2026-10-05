@@ -7,6 +7,7 @@ import '../cubit/onboarding_cubit.dart';
 import 'onboarding_page.dart';
 import '../../../dashboard/presentation/pages/dashboard_page.dart';
 import '../../../statistics/presentation/pages/statistics_page.dart';
+import '../../../planner/presentation/pages/financial_planner_page.dart';
 import '../../../debts/presentation/pages/debts_page.dart';
 import '../../../settings/presentation/pages/settings_page.dart';
 import '../../../transactions/presentation/pages/add_transaction_page.dart';
@@ -45,6 +46,7 @@ class _MainAppContentState extends State<MainAppContent> {
   final List<Widget> _pages = [
     const DashboardPage(),
     const StatisticsPage(),
+    const FinancialPlannerPage(),
     const DebtsPage(),
     SettingsPage(),
   ];
@@ -73,7 +75,7 @@ class _MainAppContentState extends State<MainAppContent> {
             onPressed: _showAddTransactionBottomSheet,
             onShowAddTransaction: _showAddTransactionBottomSheet,
           ),
-          // Curved Navigation Bar — adaptive per theme
+          // Curved Navigation Bar — 5 Menu Navigasi
           Positioned(
             left: 0,
             right: 0,
@@ -86,7 +88,6 @@ class _MainAppContentState extends State<MainAppContent> {
                 });
               },
               backgroundColor: Colors.transparent,
-              // Bar gelap di kedua mode agar icon putih tetap terbaca
               color: isDark
                   ? const Color(0xFF1E293B) // Dark slate — seragam dengan FAB
                   : const Color(0xFF1E293B), // Dark slate — light mode
@@ -94,17 +95,18 @@ class _MainAppContentState extends State<MainAppContent> {
               height: 65.h.clamp(0.0, 75.0),
               animationDuration: const Duration(milliseconds: 300),
               animationCurve: Curves.easeInOut,
-              items: List.generate(4, (index) {
+              items: List.generate(5, (index) {
                 final icons = [
                   Icons.home_rounded,
                   Icons.bar_chart_rounded,
+                  Icons.calendar_month_rounded,
                   Icons.menu_book_rounded,
                   Icons.settings_rounded,
                 ];
                 return Icon(
                   icons[index],
-                  color: Colors.white, // Putih kontras di atas bar gelap
-                  size: 24.sp,
+                  color: Colors.white,
+                  size: 22.sp,
                 );
               }),
             ),

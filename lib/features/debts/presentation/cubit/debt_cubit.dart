@@ -37,6 +37,7 @@ class DebtCubit extends Cubit<DebtState> {
     DateTime? dueDate,
     String description = '',
     int? walletId,
+    bool updateWallet = true,
   }) async {
     // Find or create person
     final persons = await _db.debtDao.getAllPersons();
@@ -61,12 +62,50 @@ class DebtCubit extends Cubit<DebtState> {
       walletId: Value(walletId),
     );
 
-    return _db.debtDao.createDebt(entry);
+    return _db.debtDao.createDebt(entry, updateWallet: updateWallet);
   }
 
-  /// Delete a debt
+  /// Update an existing debt/loan and reconcile wallet balances
+  Future<bool> updateDebt({
+    required int debtId,
+    required String contactName,
+    required double totalAmount,
+    required String type,
+    required DateTime transactionDate,
+    DateTime? dueDate,
+    String description = '',
+    int? walletId,
+    bool updateWallet = true,
+  }) async {
+    // Find or create person
+    final persons = await _db.debtDao.getAllPersons();
+    int personId;
+    final existingPerson = persons.where(
+      (p) => p.name.toLowerCase() == contactName.toLowerCase(),
+    );
+    if (existingPerson.isNotEmpty) {
+      personId = existingPerson.first.id;
+    } else {
+      personId = await _db.debtDao.createPerson(
+        PersonsCompanion.insert(name: contactName),
+      );
+    }
+
+    return _db.debtDao.updateDebtRecord(
+      debtId: debtId,
+      personId: personId,
+      totalAmount: totalAmount,
+      type: type,
+      transactionDate: transactionDate,
+      dueDate: dueDate,
+      description: description,
+      walletId: updateWallet ? walletId : null,
+    );
+  }
+
+  /// Delete a debt and revert associated wallet balances
   Future<int> deleteDebt(int debtId) async {
-    return (_db.delete(_db.debts)..where((tbl) => tbl.id.equals(debtId))).go();
+    return _db.debtDao.deleteDebt(debtId);
   }
 
   /// Add a payment to a debt
@@ -107,6 +146,28 @@ class DebtCubit extends Cubit<DebtState> {
     return _db.debtDao.getDebt(id);
   }
 
+  /// Delete a specific payment by ID
+  Future<bool> deletePayment(int paymentId) async {
+    return _db.debtDao.deleteDebtPayment(paymentId);
+  }
+
+  /// Update an existing payment
+  Future<bool> updatePayment({
+    required int paymentId,
+    required double amount,
+    required int walletId,
+    required DateTime paymentDate,
+    String? note,
+  }) async {
+    return _db.debtDao.updateDebtPayment(
+      paymentId: paymentId,
+      amount: amount,
+      walletId: walletId,
+      paymentDate: paymentDate,
+      note: note,
+    );
+  }
+
   /// Delete the last payment for a debt (Undo Lunas)
   Future<void> deleteLastPayment(int debtId) async {
     final payments = await _db.debtDao.getPaymentsByDebt(debtId);
@@ -115,9 +176,10 @@ class DebtCubit extends Cubit<DebtState> {
       payments.sort((a, b) => b.id.compareTo(a.id));
       final lastPaymentId = payments.first.id;
 
-      await (_db.delete(
-        _db.debtPayments,
-      )..where((tbl) => tbl.id.equals(lastPaymentId))).go();
+      await _db.debtDao.deleteDebtPayment(lastPaymentId);
+    } else {
+      // If payment list is already empty, force-sync paidAmount and status
+      await _db.debtDao.syncDebtPaidAmount(debtId);
     }
   }
 

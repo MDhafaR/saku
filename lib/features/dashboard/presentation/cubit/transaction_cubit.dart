@@ -10,21 +10,41 @@ class TransactionCubit extends Cubit<TransactionState> {
   final AppDatabase _db;
   StreamSubscription<List<Transaction>>? _transactionSubscription;
   StreamSubscription<List<Transfer>>? _transferSubscription;
+  StreamSubscription<List<Debt>>? _debtSubscription;
+  StreamSubscription<List<DebtPayment>>? _debtPaymentSubscription;
+  StreamSubscription<List<Person>>? _personSubscription;
+
   List<Transaction> _latestTransactions = const [];
   List<Transfer> _latestTransfers = const [];
+  List<Debt> _latestDebts = const [];
+  List<DebtPayment> _latestDebtPayments = const [];
+  Map<int, Person> _latestPersons = const {};
 
   TransactionCubit(this._db) : super(const TransactionInitial());
 
-  /// Start listening to both transactions and transfers from database
+  void _emitLoaded() {
+    emit(TransactionLoaded(
+      _latestTransactions,
+      _latestTransfers,
+      _latestDebts,
+      _latestDebtPayments,
+      _latestPersons,
+    ));
+    SakuHomeWidgetService.updateAllWidgets(_db);
+  }
+
+  /// Start listening to transactions, transfers, debts, debt payments and persons from database
   void start() {
     _transactionSubscription?.cancel();
     _transferSubscription?.cancel();
+    _debtSubscription?.cancel();
+    _debtPaymentSubscription?.cancel();
+    _personSubscription?.cancel();
 
     _transactionSubscription = _db.transactionDao.watchAllTransactions().listen(
       (transactions) {
         _latestTransactions = transactions;
-        emit(TransactionLoaded(_latestTransactions, _latestTransfers));
-        SakuHomeWidgetService.updateAllWidgets(_db);
+        _emitLoaded();
       },
       onError: (error) {
         emit(TransactionError(error.toString()));
@@ -34,8 +54,37 @@ class TransactionCubit extends Cubit<TransactionState> {
     _transferSubscription = _db.transferDao.watchAllTransfers().listen(
       (transfers) {
         _latestTransfers = transfers;
-        emit(TransactionLoaded(_latestTransactions, _latestTransfers));
-        SakuHomeWidgetService.updateAllWidgets(_db);
+        _emitLoaded();
+      },
+      onError: (error) {
+        emit(TransactionError(error.toString()));
+      },
+    );
+
+    _debtSubscription = _db.debtDao.watchAllDebts().listen(
+      (debts) {
+        _latestDebts = debts;
+        _emitLoaded();
+      },
+      onError: (error) {
+        emit(TransactionError(error.toString()));
+      },
+    );
+
+    _debtPaymentSubscription = _db.debtDao.watchAllDebtPayments().listen(
+      (debtPayments) {
+        _latestDebtPayments = debtPayments;
+        _emitLoaded();
+      },
+      onError: (error) {
+        emit(TransactionError(error.toString()));
+      },
+    );
+
+    _personSubscription = _db.debtDao.watchAllPersons().listen(
+      (persons) {
+        _latestPersons = {for (var p in persons) p.id: p};
+        _emitLoaded();
       },
       onError: (error) {
         emit(TransactionError(error.toString()));
@@ -80,6 +129,11 @@ class TransactionCubit extends Cubit<TransactionState> {
     return _db.transferDao.deleteTransfer(id);
   }
 
+  /// Delete a debt and revert wallet balances
+  Future<int> deleteDebt(int id) async {
+    return _db.debtDao.deleteDebt(id);
+  }
+
   /// Get all categories by type
   Future<List<Category>> getCategories(String type) {
     return _db.categoryDao.getCategoriesByType(type);
@@ -94,6 +148,9 @@ class TransactionCubit extends Cubit<TransactionState> {
   Future<void> close() {
     _transactionSubscription?.cancel();
     _transferSubscription?.cancel();
+    _debtSubscription?.cancel();
+    _debtPaymentSubscription?.cancel();
+    _personSubscription?.cancel();
     return super.close();
   }
 }

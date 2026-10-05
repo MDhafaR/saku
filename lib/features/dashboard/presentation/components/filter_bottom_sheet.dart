@@ -7,7 +7,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../data/local/database/app_database.dart';
 
-enum DashboardDateRange { selectedMonth, last30Days, customRange }
+enum DashboardDateRange { selectedMonth, last30Days, allTime, customRange }
 
 class DashboardFilterResult {
   final Set<String> transactionTypes; // empty = all, {'income'}, {'expense'}, or {'income', 'expense'}
@@ -249,6 +249,16 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
                         onTap: () => setState(
                           () =>
                               _selectedDateRange = DashboardDateRange.last30Days,
+                        ),
+                      ),
+                      _buildChip(
+                        'Semua Waktu',
+                        icon: Icons.all_inclusive_rounded,
+                        isSelected:
+                            _selectedDateRange == DashboardDateRange.allTime,
+                        onTap: () => setState(
+                          () =>
+                              _selectedDateRange = DashboardDateRange.allTime,
                         ),
                       ),
                       _buildChip(

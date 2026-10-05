@@ -1,16 +1,36 @@
 import 'dart:convert';
-import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/financial_target_model.dart';
+import '../models/planned_expense_model.dart';
 import '../utils/currency_formatter.dart';
 import 'saku_home_widget_service.dart';
 
 enum RunwayStatus {
-  safe,        // Jatah harian sangat cukup/sehat
+  safe,        // Jatah harian sangat cukup / surplus
   moderate,    // Jatah harian wajar
-  tight,       // Jatah harian ketat / perlu hemat
-  reachedToday,// Hari ini adalah hari-H target pemasukan/gajian
+  tight,       // Jatah harian ketat / defisit
+  reachedToday,// Hari ini adalah hari-H target pemasukan utama
   noTarget,    // Belum ada target aktif yang valid
+}
+
+class RunwayTimelineEvent {
+  final DateTime date;
+  final String title;
+  final double amount;
+  final bool isIncome;
+  final bool isAnchor;
+  final double projectedBalance;
+  final String note;
+
+  const RunwayTimelineEvent({
+    required this.date,
+    required this.title,
+    required this.amount,
+    required this.isIncome,
+    this.isAnchor = false,
+    required this.projectedBalance,
+    required this.note,
+  });
 }
 
 class RunwayCalculationResult {
@@ -19,9 +39,15 @@ class RunwayCalculationResult {
   final int daysRemaining;
   final double dailyAllowance;
   final double totalBalance;
+  final double totalUpcomingInflows;
+  final double totalUpcomingOutflows;
+  final double effectivePool;
   final String headlineMessage;
   final String adviceMessage;
   final RunwayStatus status;
+  final List<RunwayTimelineEvent> timelineEvents;
+  final List<FinancialTarget> intermediateInflows;
+  final List<PlannedExpense> intermediateOutflows;
 
   const RunwayCalculationResult({
     this.nextTarget,
@@ -29,28 +55,41 @@ class RunwayCalculationResult {
     required this.daysRemaining,
     required this.dailyAllowance,
     required this.totalBalance,
+    this.totalUpcomingInflows = 0.0,
+    this.totalUpcomingOutflows = 0.0,
+    this.effectivePool = 0.0,
     required this.headlineMessage,
     required this.adviceMessage,
     required this.status,
+    this.timelineEvents = const [],
+    this.intermediateInflows = const [],
+    this.intermediateOutflows = const [],
   });
 }
 
 class SpendingPlannerService {
-  static const String _storageKey = 'saku_financial_targets_v1';
+  static const String _targetsStorageKey = 'saku_financial_targets_v1';
+  static const String _expensesStorageKey = 'saku_planned_expenses_v1';
 
-  /// Mengambil semua daftar target finansial dari penyimpanan lokal
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 1. Target Pemasukan & Gajian (Inflows)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /// Mengambil semua daftar target pemasukan dari penyimpanan lokal
   static Future<List<FinancialTarget>> getTargets() async {
     final prefs = await SharedPreferences.getInstance();
-    final rawJson = prefs.getString(_storageKey);
+    final rawJson = prefs.getString(_targetsStorageKey);
 
     if (rawJson == null || rawJson.trim().isEmpty) {
-      // Inisialisasi default target pertama kali (misal: "Akhir Bulan / Gajian Rutin")
+      // Inisialisasi target default pertama kali
       final defaultTargets = [
         FinancialTarget(
           id: 'default_end_of_month',
-          title: 'Akhir Bulan / Gajian',
+          title: 'Akhir Bulan / Gajian Utama',
           type: FinancialTargetType.repeat,
-          dayOfMonth: 30,
+          dayOfMonth: 27,
+          amount: 0.0,
+          isPrimaryAnchor: true,
           isEnabled: true,
           createdAt: DateTime.now(),
         ),
@@ -71,7 +110,7 @@ class SpendingPlannerService {
   static Future<void> saveAllTargets(List<FinancialTarget> targets) async {
     final prefs = await SharedPreferences.getInstance();
     final rawJson = json.encode(targets.map((t) => t.toMap()).toList());
-    await prefs.setString(_storageKey, rawJson);
+    await prefs.setString(_targetsStorageKey, rawJson);
     SakuHomeWidgetService.updateRunwayWidget(targets: targets);
   }
 
@@ -79,6 +118,16 @@ class SpendingPlannerService {
   static Future<void> saveTarget(FinancialTarget target) async {
     final current = await getTargets();
     final index = current.indexWhere((t) => t.id == target.id);
+
+    // Jika target ini diatur sebagai anchor utama, nonaktifkan anchor target lain
+    if (target.isPrimaryAnchor) {
+      for (int i = 0; i < current.length; i++) {
+        if (current[i].id != target.id) {
+          current[i] = current[i].copyWith(isPrimaryAnchor: false);
+        }
+      }
+    }
+
     if (index >= 0) {
       current[index] = target;
     } else {
@@ -104,99 +153,387 @@ class SpendingPlannerService {
     }
   }
 
-  /// Kalkulasi landasan pacu uang (Runway & Jatah Belanja Harian)
+  /// Set target tertentu sebagai Anchor Siklus Utama
+  static Future<void> setPrimaryAnchor(String id) async {
+    final current = await getTargets();
+    for (int i = 0; i < current.length; i++) {
+      current[i] = current[i].copyWith(
+        isPrimaryAnchor: current[i].id == id ? !current[i].isPrimaryAnchor : false,
+      );
+    }
+    await saveAllTargets(current);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 2. Komitmen & Rencana Pengeluaran Terjadwal (Outflows)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /// Mengambil semua daftar pengeluaran terencana dari penyimpanan lokal
+  static Future<List<PlannedExpense>> getPlannedExpenses() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawJson = prefs.getString(_expensesStorageKey);
+
+    if (rawJson == null || rawJson.trim().isEmpty) {
+      return [];
+    }
+
+    try {
+      final List<dynamic> list = json.decode(rawJson) as List<dynamic>;
+      return list.map((item) => PlannedExpense.fromMap(item as Map<String, dynamic>)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Menyimpan seluruh list pengeluaran terencana ke SharedPreferences
+  static Future<void> saveAllPlannedExpenses(List<PlannedExpense> expenses) async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawJson = json.encode(expenses.map((e) => e.toMap()).toList());
+    await prefs.setString(_expensesStorageKey, rawJson);
+  }
+
+  /// Menambah atau memperbarui pengeluaran terencana
+  static Future<void> savePlannedExpense(PlannedExpense expense) async {
+    final current = await getPlannedExpenses();
+    final index = current.indexWhere((e) => e.id == expense.id);
+    if (index >= 0) {
+      current[index] = expense;
+    } else {
+      current.add(expense);
+    }
+    await saveAllPlannedExpenses(current);
+  }
+
+  /// Menghapus pengeluaran terencana
+  static Future<void> deletePlannedExpense(String id) async {
+    final current = await getPlannedExpenses();
+    current.removeWhere((e) => e.id == id);
+    await saveAllPlannedExpenses(current);
+  }
+
+  /// Toggle aktif/nonaktif pengeluaran terencana
+  static Future<void> togglePlannedExpense(String id, bool isEnabled) async {
+    final current = await getPlannedExpenses();
+    final index = current.indexWhere((e) => e.id == id);
+    if (index >= 0) {
+      current[index] = current[index].copyWith(isEnabled: isEnabled);
+      await saveAllPlannedExpenses(current);
+    }
+  }
+
+  /// Toggle status sudah dibayar / lunas
+  static Future<void> togglePaidPlannedExpense(String id, bool isPaid) async {
+    final current = await getPlannedExpenses();
+    final index = current.indexWhere((e) => e.id == id);
+    if (index >= 0) {
+      current[index] = current[index].copyWith(isPaid: isPaid);
+      await saveAllPlannedExpenses(current);
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3. Kalkulasi Cerdas Runway & Multi-Pemasukan (Smart Cross-Period Engine)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /// Menghitung landasan pacu uang secara cerdas mencakup multi-pemasukan dan komitmen tagihan
   static RunwayCalculationResult calculateRunway(
     List<FinancialTarget> targets,
     double totalBalance, {
+    List<PlannedExpense> plannedExpenses = const [],
     DateTime? currentDate,
+    bool isIndonesian = true,
   }) {
     final now = currentDate ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
-    // Cari target aktif terdekat berikutnya
-    FinancialTarget? nearestTarget;
-    DateTime? nearestDate;
-    int? shortestDays;
+    final activeTargets = targets.where((t) => t.isEnabled).toList();
 
-    for (final target in targets) {
-      if (!target.isEnabled) continue;
-      final nextOccur = target.getNextOccurrence(today);
-      if (nextOccur == null) continue;
-
-      final diffDays = nextOccur.difference(today).inDays;
-      if (diffDays >= 0) {
-        if (shortestDays == null || diffDays < shortestDays) {
-          shortestDays = diffDays;
-          nearestDate = nextOccur;
-          nearestTarget = target;
-        }
-      }
-    }
-
-    // Jika tidak ada target aktif
-    if (nearestTarget == null || nearestDate == null || shortestDays == null) {
+    if (activeTargets.isEmpty) {
       return RunwayCalculationResult(
         nextTarget: null,
         targetDate: null,
         daysRemaining: 0,
         dailyAllowance: 0,
         totalBalance: totalBalance,
-        headlineMessage: 'Belum ada target tanggal aktif',
-        adviceMessage: 'Atur tanggal gajian atau proyekan Anda untuk menghitung jatah belanja harian.',
+        totalUpcomingInflows: 0,
+        totalUpcomingOutflows: 0,
+        effectivePool: totalBalance,
+        headlineMessage: isIndonesian ? 'Belum ada target aktif' : 'No active targets',
+        adviceMessage: isIndonesian
+            ? 'Atur tanggal gajian pokok atau target pemasukan untuk mulai merencanakan batas pengeluaran harian.'
+            : 'Set your primary payday or income target to start planning your safe daily spending limit.',
         status: RunwayStatus.noTarget,
       );
     }
 
-    final formattedDate = DateFormat('d MMMM yyyy', 'id_ID').format(nearestDate);
-    final targetTitle = nearestTarget.title.trim().isNotEmpty ? nearestTarget.title : 'Target Pemasukan';
+    // 1. Tentukan Primary Target (Anchor Horizon)
+    // Prioritas:
+    // a. Target yang ditandai isPrimaryAnchor == true
+    // b. Jika tidak ada anchor eksplisit, gunakan target terdekat berikutnya
+    FinancialTarget? primaryTarget;
+    DateTime? primaryDate;
 
-    // Kasus 1: Hari ini adalah Hari-H Target (shortestDays == 0)
-    if (shortestDays == 0) {
+    // Cek target yang ditandai primary anchor
+    for (final t in activeTargets) {
+      if (t.isPrimaryAnchor) {
+        final nextOccur = t.getNextOccurrence(today);
+        if (nextOccur != null) {
+          primaryTarget = t;
+          primaryDate = nextOccur;
+          break;
+        }
+      }
+    }
+
+    // Jika tidak ada target berlabel primary anchor, cari target terdekat berikutnya
+    if (primaryTarget == null || primaryDate == null) {
+      DateTime? nearestDate;
+      FinancialTarget? nearestTarget;
+
+      for (final t in activeTargets) {
+        final nextOccur = t.getNextOccurrence(today);
+        if (nextOccur == null) continue;
+
+        if (nearestDate == null || nextOccur.isBefore(nearestDate)) {
+          nearestDate = nextOccur;
+          nearestTarget = t;
+        }
+      }
+
+      primaryTarget = nearestTarget;
+      primaryDate = nearestDate;
+    }
+
+    if (primaryTarget == null || primaryDate == null) {
       return RunwayCalculationResult(
-        nextTarget: nearestTarget,
-        targetDate: nearestDate,
+        nextTarget: null,
+        targetDate: null,
         daysRemaining: 0,
-        dailyAllowance: totalBalance > 0 ? totalBalance : 0,
+        dailyAllowance: 0,
         totalBalance: totalBalance,
-        headlineMessage: 'Hari ini adalah hari $targetTitle! 🎉',
-        adviceMessage: 'Selamat menyambut pemasukan baru! Anda berhasil mengelola saldo hingga hari target.',
-        status: RunwayStatus.reachedToday,
+        totalUpcomingInflows: 0,
+        totalUpcomingOutflows: 0,
+        effectivePool: totalBalance,
+        headlineMessage: isIndonesian ? 'Belum ada target tanggal aktif' : 'No active date targets',
+        adviceMessage: isIndonesian
+            ? 'Aktifkan target gajian atau pemasukan Anda untuk menghitung alokasi harian.'
+            : 'Activate your payday or income target to calculate daily spending allowance.',
+        status: RunwayStatus.noTarget,
       );
     }
 
-    // Kasus 2: Masih ada N hari menuju target
-    // Sisa hari inklusif (termasuk hari ini hingga hari sebelum target tiba)
-    final daysToDivide = shortestDays;
-    final dailyAllowance = totalBalance > 0 ? (totalBalance / daysToDivide) : 0.0;
+    final diffDaysToPrimary = primaryDate.difference(today).inDays;
+
+    // 2. Kumpulkan Pemasukan Antara (Intermediate Inflows) sebelum primary horizon
+    final List<FinancialTarget> intermediateInflows = [];
+    double totalUpcomingInflows = 0.0;
+
+    for (final t in activeTargets) {
+      if (t.id == primaryTarget.id) continue;
+      final occ = t.getNextOccurrence(today);
+      if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
+        intermediateInflows.add(t);
+        totalUpcomingInflows += t.amount;
+      }
+    }
+
+    // 3. Kumpulkan Pengeluaran Antara (Intermediate Outflows) sebelum primary horizon
+    final List<PlannedExpense> intermediateOutflows = [];
+    double totalUpcomingOutflows = 0.0;
+
+    for (final exp in plannedExpenses) {
+      if (!exp.isEnabled || exp.isPaid) continue;
+      final occ = exp.getNextOccurrence(today);
+      if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
+        intermediateOutflows.add(exp);
+        totalUpcomingOutflows += exp.amount;
+      }
+    }
+
+    // 4. Hitung Effective Pool & Daily Allowance
+    // Effective Pool = Saldo Saat Ini + Pemasukan Tambahan - Tagihan/Komitmen Belanja
+    final effectivePool = totalBalance + totalUpcomingInflows - totalUpcomingOutflows;
+    final primaryTitle = primaryTarget.title.trim().isNotEmpty
+        ? primaryTarget.title
+        : (isIndonesian ? 'Target Gajian' : 'Payday Target');
+    final formattedPrimaryDate = _formatDate(primaryDate, isIndonesian: isIndonesian);
+
+    // Kasus 1: Hari ini adalah Hari-H Target Utama
+    if (diffDaysToPrimary == 0) {
+      final formattedTotal = CurrencyFormatter.format(totalBalance.toStringAsFixed(0));
+      return RunwayCalculationResult(
+        nextTarget: primaryTarget,
+        targetDate: primaryDate,
+        daysRemaining: 0,
+        dailyAllowance: totalBalance > 0 ? totalBalance : 0.0,
+        totalBalance: totalBalance,
+        totalUpcomingInflows: totalUpcomingInflows,
+        totalUpcomingOutflows: totalUpcomingOutflows,
+        effectivePool: effectivePool,
+        headlineMessage: isIndonesian
+            ? 'Hari ini adalah hari $primaryTitle! 🎉'
+            : 'Today is $primaryTitle! 🎉',
+        adviceMessage: isIndonesian
+            ? 'Selamat menyambut siklus baru! Total saldo saat ini Rp $formattedTotal.'
+            : 'Welcome to your new financial cycle! Current total balance is Rp $formattedTotal.',
+        status: RunwayStatus.reachedToday,
+        intermediateInflows: intermediateInflows,
+        intermediateOutflows: intermediateOutflows,
+      );
+    }
+
+    // Kasus 2: N hari menuju target utama
+    final daysToDivide = diffDaysToPrimary;
+    final dailyAllowance = effectivePool > 0 ? (effectivePool / daysToDivide) : 0.0;
+
     final formattedDaily = CurrencyFormatter.format(dailyAllowance.toStringAsFixed(0));
     final formattedTotal = CurrencyFormatter.format(totalBalance.toStringAsFixed(0));
+    final formattedEffective = CurrencyFormatter.format(effectivePool.toStringAsFixed(0));
+    final formattedInflow = CurrencyFormatter.format(totalUpcomingInflows.toStringAsFixed(0));
+    final formattedOutflow = CurrencyFormatter.format(totalUpcomingOutflows.toStringAsFixed(0));
 
+    // Bangun Timeline Proyeksi Arus Kas
+    final List<RunwayTimelineEvent> timelineEvents = [];
+    double runningBalance = totalBalance;
+
+    timelineEvents.add(RunwayTimelineEvent(
+      date: today,
+      title: isIndonesian ? 'Saldo Saat Ini' : 'Current Balance',
+      amount: totalBalance,
+      isIncome: true,
+      projectedBalance: runningBalance,
+      note: isIndonesian ? 'Saldo aktif seluruh dompet' : 'Active wallet balance',
+    ));
+
+    // Gabungkan event-event antara
+    final List<Map<String, dynamic>> rawEvents = [];
+    for (final inf in intermediateInflows) {
+      final occ = inf.getNextOccurrence(today)!;
+      rawEvents.add({
+        'date': occ,
+        'title': inf.title,
+        'amount': inf.amount,
+        'isIncome': true,
+        'note': isIndonesian ? 'Estimasi pemasukan terjadwal' : 'Scheduled income inflow',
+      });
+    }
+
+    for (final out in intermediateOutflows) {
+      final occ = out.getNextOccurrence(today)!;
+      rawEvents.add({
+        'date': occ,
+        'title': out.title,
+        'amount': out.amount,
+        'isIncome': false,
+        'note': isIndonesian ? 'Rencana pengeluaran / tagihan' : 'Scheduled bill / expense',
+      });
+    }
+
+    // Sort kronologis
+    rawEvents.sort((a, b) => (a['date'] as DateTime).compareTo(b['date'] as DateTime));
+
+    for (final rev in rawEvents) {
+      final isInc = rev['isIncome'] as bool;
+      final amt = rev['amount'] as double;
+      if (isInc) {
+        runningBalance += amt;
+      } else {
+        runningBalance -= amt;
+      }
+
+      timelineEvents.add(RunwayTimelineEvent(
+        date: rev['date'] as DateTime,
+        title: rev['title'] as String,
+        amount: amt,
+        isIncome: isInc,
+        projectedBalance: runningBalance,
+        note: rev['note'] as String,
+      ));
+    }
+
+    // Event akhir: Target Utama
+    timelineEvents.add(RunwayTimelineEvent(
+      date: primaryDate,
+      title: primaryTitle,
+      amount: primaryTarget.amount,
+      isIncome: true,
+      isAnchor: true,
+      projectedBalance: runningBalance + primaryTarget.amount,
+      note: isIndonesian ? 'Akhir siklus & gajian tiba' : 'End of cycle & payday arrives',
+    ));
+
+    // Tentukan Status & Saran Cerdas (AI Advice)
     RunwayStatus status;
     String advice;
 
-    if (totalBalance <= 0) {
+    if (effectivePool <= 0) {
       status = RunwayStatus.tight;
-      advice = 'Saldo telah habis. Hindari pengeluaran tidak mendesak hingga $targetTitle ($formattedDate).';
-    } else if (dailyAllowance < 20000) {
+      if (totalUpcomingOutflows > 0) {
+        advice = isIndonesian
+            ? 'Defisit anggaran! Total saldo & pemasukan (+Rp $formattedInflow) belum cukup menutup tagihan (-Rp $formattedOutflow) sampai $formattedPrimaryDate. Tinjau kembali pos pengeluaran.'
+            : 'Budget deficit! Total balance & incoming (+Rp $formattedInflow) cannot cover scheduled bills (-Rp $formattedOutflow) until $formattedPrimaryDate. Review your expenses.';
+      } else {
+        advice = isIndonesian
+            ? 'Saldo telah habis. Tahan seluruh pengeluaran hingga $primaryTitle ($formattedPrimaryDate).'
+            : 'Balance depleted. Hold off on non-essential spending until $primaryTitle ($formattedPrimaryDate).';
+      }
+    } else if (dailyAllowance < 25000) {
       status = RunwayStatus.tight;
-      advice = 'Jatah harian cukup ketat (Rp $formattedDaily/hari). Prioritaskan kebutuhan pokok hingga $formattedDate.';
-    } else if (dailyAllowance < 75000) {
+      advice = isIndonesian
+          ? 'Jatah harian ketat (Rp $formattedDaily/hari). Saldo bersih Rp $formattedEffective untuk $daysToDivide hari ke depan menuju $primaryTitle ($formattedPrimaryDate).'
+          : 'Tight daily allowance (Rp $formattedDaily/day). Net pool of Rp $formattedEffective across $daysToDivide days until $primaryTitle ($formattedPrimaryDate).';
+    } else if (dailyAllowance < 85000) {
       status = RunwayStatus.moderate;
-      advice = 'Keluarkan maksimal Rp $formattedDaily per hari agar saldo Rp $formattedTotal cukup sampai $formattedDate.';
+      if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
+        advice = isIndonesian
+            ? 'Aman terkendali! Memperhitungkan pemasukan +Rp $formattedInflow dan komitmen -Rp $formattedOutflow, jatah belanja maksimal Anda Rp $formattedDaily/hari sampai $formattedPrimaryDate.'
+            : 'Well balanced! Factoring in +Rp $formattedInflow income and -Rp $formattedOutflow bills, your safe spending limit is Rp $formattedDaily/day until $formattedPrimaryDate.';
+      } else {
+        advice = isIndonesian
+            ? 'Keluarkan maksimal Rp $formattedDaily per hari agar saldo Rp $formattedTotal cukup bertahan hingga $primaryTitle ($formattedPrimaryDate).'
+            : 'Spend up to Rp $formattedDaily per day so your balance of Rp $formattedTotal lasts until $primaryTitle ($formattedPrimaryDate).';
+      }
     } else {
       status = RunwayStatus.safe;
-      advice = 'Kondisi kas aman! Jatah pengeluaran harian Anda Rp $formattedDaily/hari menuju $targetTitle.';
+      if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
+        advice = isIndonesian
+            ? 'Kondisi finansial sangat sehat! Dana terencana bersih Rp $formattedEffective menghasilkan batas belanja aman Rp $formattedDaily/hari hingga $formattedPrimaryDate.'
+            : 'Healthy financial runway! Net planned pool of Rp $formattedEffective gives a safe daily spending limit of Rp $formattedDaily/day until $formattedPrimaryDate.';
+      } else {
+        advice = isIndonesian
+            ? 'Kondisi kas aman! Jatah pengeluaran harian Anda Rp $formattedDaily/hari menuju $primaryTitle ($formattedPrimaryDate).'
+            : 'Safe cash position! Your daily spending limit is Rp $formattedDaily/day until $primaryTitle ($formattedPrimaryDate).';
+      }
     }
 
     return RunwayCalculationResult(
-      nextTarget: nearestTarget,
-      targetDate: nearestDate,
+      nextTarget: primaryTarget,
+      targetDate: primaryDate,
       daysRemaining: daysToDivide,
       dailyAllowance: dailyAllowance,
       totalBalance: totalBalance,
-      headlineMessage: 'Rp $formattedDaily / hari',
+      totalUpcomingInflows: totalUpcomingInflows,
+      totalUpcomingOutflows: totalUpcomingOutflows,
+      effectivePool: effectivePool,
+      headlineMessage: 'Rp $formattedDaily / ${isIndonesian ? 'hari' : 'day'}',
       adviceMessage: advice,
       status: status,
+      timelineEvents: timelineEvents,
+      intermediateInflows: intermediateInflows,
+      intermediateOutflows: intermediateOutflows,
     );
+  }
+
+  static String _formatDate(DateTime dt, {bool isIndonesian = true}) {
+    const idMonths = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+    const enMonths = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    final monthName = isIndonesian ? idMonths[dt.month - 1] : enMonths[dt.month - 1];
+    return '${dt.day} $monthName ${dt.year}';
   }
 }

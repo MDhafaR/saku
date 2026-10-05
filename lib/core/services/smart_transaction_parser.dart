@@ -10,7 +10,15 @@ class SmartTransactionParser {
     // 1. Ekstrak teks inti jika terdapat format Mind Space Card
     final cleanedText = _extractCoreTranscription(rawText);
 
-    // 2. Partisi teks berdasarkan deteksi nominal (multi-transaksi)
+    // 2. Khusus Struk / Bukti Transaksi Perbankan (BNI, BCA, BRI, Mandiri, QRIS, E-Wallet, dll)
+    if (_isBankingReceipt(cleanedText)) {
+      final receiptIntent = _parseBankingReceipt(cleanedText);
+      if (receiptIntent != null) {
+        return [receiptIntent];
+      }
+    }
+
+    // 3. Partisi teks berdasarkan deteksi nominal (multi-transaksi)
     final segments = _splitIntoTransactionSegments(cleanedText);
 
     final results = <VoiceIntentModel>[];
@@ -102,6 +110,10 @@ class SmartTransactionParser {
       );
       final splitMatch = splitRegex.firstMatch(betweenText);
 
+      // Prioritas 4: Tanda koma sebagai pemisah item daftar (mis: "Srek 15.000, mendoan 5.000, teh 3.000")
+      final commaRegex = RegExp(r',\s*');
+      final commaMatch = commaRegex.firstMatch(betweenText);
+
       int cutIndex;
       if (dotMatch != null) {
         // Potong tepat setelah tanda titik
@@ -110,8 +122,13 @@ class SmartTransactionParser {
         cutIndex = currentMatch.end + newlineOrSemiMatch.start;
       } else if (splitMatch != null) {
         cutIndex = currentMatch.end + splitMatch.start;
+      } else if (commaMatch != null) {
+        // Potong tepat setelah tanda koma dan spasi sesudahnya
+        cutIndex = currentMatch.end + commaMatch.end;
       } else {
-        cutIndex = currentMatch.end + (betweenText.length ~/ 2);
+        // Fallback aman: Potong di batas awal teks berikutnya (setelah spasi pertama), jangan membelah kata
+        final spaceMatch = RegExp(r'^\s+').firstMatch(betweenText);
+        cutIndex = currentMatch.end + (spaceMatch?.end ?? 0);
       }
 
       final segment = text.substring(lastCutIndex, cutIndex).trim();
@@ -661,6 +678,10 @@ class SmartTransactionParser {
         'burger',
         'pizza',
         'gorengan',
+        'mendoan',
+        'tempe',
+        'tahu',
+        'srek',
         'martabak',
         'sate',
         'soto',
@@ -863,6 +884,98 @@ class SmartTransactionParser {
     return name;
   }
 
+  /// Mendeteksi apakah teks merupakan struk / bukti pembayaran digital (BNI, BCA, BRI, Mandiri, QRIS, E-Wallet, dll.)
+  bool _isBankingReceipt(String text) {
+    final lower = text.toLowerCase();
+
+    // 1. Indikator kuat bukti / struk transaksi perbankan / QRIS
+    final hasReceiptHeader = RegExp(
+      r'\b(?:pembayaran\s+qris|qris\s+berhasil|transaksi\s+berhasil|transfer\s+berhasil|pembayaran\s+berhasil|bukti\s+transaksi|bukti\s+transfer|bukti\s+pembayaran|sumber\s+dana|rekening\s+sumber|rincian\s+transfer|resi\s+transfer|ref\s*id|nomor\s+referensi|no\.?\s*referensi|id\s+transaksi|merchant\s+name|nama\s+merchant|kode\s+transaksi)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    // 2. Kombinasi nama aplikasi perbankan / e-wallet + status berhasil / nominal
+    final hasBankOrProduct = RegExp(
+      r'\b(?:qris|taplus|taplus\s+muda|taplus\s+bisnis|tahapan|britama|simpedes|livin|wondr|brimo|bca\s+mobile|bni\s+mobile|byond|gopay|ovo|dana|shopeepay|spay|linkaja|seabank|jenius)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    final hasSuccessStatus = RegExp(
+      r'\b(?:berhasil|sukses|success|successful|selesai|terkirim|lunas)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    return hasReceiptHeader || (hasBankOrProduct && hasSuccessStatus && (lower.contains('rp') || RegExp(r'\d{1,3}(?:\.\d{3})+').hasMatch(lower)));
+  }
+
+  /// Parsing khusus untuk struk / bukti pembayaran perbankan & QRIS
+  VoiceIntentModel? _parseBankingReceipt(String text) {
+    final amount = _extractReceiptAmount(text);
+    if (amount == null || amount <= 0) return null;
+
+    final date = _extractDate(text);
+    final wallet = _extractWallet(text);
+    final lower = text.toLowerCase();
+
+    // Deteksi apakah ini transfer antar bank / rekening vs belanja / QRIS
+    final isTransfer = RegExp(
+      r'\b(?:transfer\s+berhasil|bukti\s+transfer|rincian\s+transfer|resi\s+transfer|tujuan\s+transfer|rekening\s+tujuan|bank\s+tujuan)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    final category = _detectCategory(lower, isIncome: false);
+
+    if (isTransfer) {
+      return VoiceIntentModel(
+        feature: 'transaksi',
+        type: 'expense',
+        amount: amount,
+        category: 'Lainnya',
+        wallet: wallet,
+        note: '', // Sengaja dikosongkan agar pengguna dapat mengisi sendiri keperluan transaksinya
+        date: date,
+      );
+    }
+
+    // Default QRIS / Pembayaran Merchant / E-Wallet
+    return VoiceIntentModel(
+      feature: 'transaksi',
+      type: 'expense',
+      amount: amount,
+      category: category != 'Lainnya' ? category : null,
+      wallet: wallet,
+      note: '', // Sengaja dikosongkan sesuai permintaan user agar dapat diisi manual
+      date: date,
+    );
+  }
+
+  /// Ekstraksi nominal utama dari struk pembayaran
+  double? _extractReceiptAmount(String text) {
+    // 1. Cari nominal dengan format "Rp7.000" atau "Rp 7.000"
+    final rpMatches = RegExp(r'Rp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)', caseSensitive: false).allMatches(text);
+    for (final m in rpMatches) {
+      final clean = m.group(1)!.replaceAll('.', '').replaceAll(',', '.');
+      final val = double.tryParse(clean);
+      if (val != null && val > 0 && val < 10000000000) {
+        return val;
+      }
+    }
+
+    // 2. Format baris Total / Nominal / Jumlah
+    final labelMatch = RegExp(
+      r'(?:total\s+(?:pembayaran|bayar|transaksi)|nominal|jumlah\s+(?:transfer|pembayaran)|total)\s*[:=]?\s*(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (labelMatch != null) {
+      final clean = labelMatch.group(1)!.replaceAll('.', '').replaceAll(',', '.');
+      final val = double.tryParse(clean);
+      if (val != null && val > 0) return val;
+    }
+
+    // 3. Fallback ke general amount extractor
+    return _extractAmount(text);
+  }
+
   /// Ekstraksi wallet asal jika kalimat transfer tidak memiliki pola regex langsung
   String? _extractSourceWalletForTransfer(String text, {String? excludedWallet}) {
     // 1. Coba cari preposisi "dari [wallet]" atau "pakai [wallet]"
@@ -880,6 +993,21 @@ class SmartTransactionParser {
 
     // 2. Cek keyword wallet populer jika tidak sama dengan destination wallet
     const knownWallets = [
+      'taplus muda',
+      'taplus bisnis',
+      'taplus',
+      'wondr',
+      'tahapan bca',
+      'tahapan xpresi',
+      'tahapan',
+      'xpresi',
+      'mybca',
+      'britama',
+      'simpedes',
+      'brimo',
+      'livin',
+      'byond',
+      'kantong jago',
       'jago',
       'bca',
       'bri',
@@ -907,7 +1035,7 @@ class SmartTransactionParser {
         continue;
       }
       if (RegExp('\\b$kw\\b', caseSensitive: false).hasMatch(text)) {
-        return kw;
+        return _normalizeWalletName(kw);
       }
     }
 
@@ -952,6 +1080,28 @@ class SmartTransactionParser {
 
     // 2. Pola nama e-wallet / bank populer langsung jika ada di teks
     const knownWallets = [
+      'taplus muda',
+      'taplus bisnis',
+      'taplus',
+      'wondr by bni',
+      'wondr',
+      'bni mobile',
+      'tahapan bca',
+      'tahapan xpresi',
+      'tahapan',
+      'xpresi',
+      'mybca',
+      'bca mobile',
+      'britama',
+      'simpedes',
+      'brimo',
+      'livin by mandiri',
+      'livin\' by mandiri',
+      'livin',
+      'byond by bsi',
+      'byond',
+      'bsi mobile',
+      'kantong jago',
       'jago',
       'bca',
       'bri',
@@ -995,36 +1145,64 @@ class SmartTransactionParser {
     switch (cleanLower) {
       case 'jago':
       case 'bank jago':
+      case 'kantong jago':
         return 'Jago';
       case 'bca':
       case 'bank bca':
+      case 'bca mobile':
+      case 'mybca':
+      case 'tahapan':
+      case 'tahapan bca':
+      case 'tahapan xpresi':
+      case 'xpresi':
         return 'BCA';
       case 'bri':
       case 'bank bri':
+      case 'brimo':
+      case 'britama':
+      case 'simpedes':
         return 'BRI';
       case 'bni':
       case 'bank bni':
+      case 'bni mobile':
+      case 'wondr':
+      case 'wondr by bni':
+      case 'taplus':
+      case 'taplus muda':
+      case 'taplus bisnis':
         return 'BNI';
       case 'mandiri':
       case 'bank mandiri':
+      case 'livin':
+      case 'livin by mandiri':
+      case 'livin\' by mandiri':
         return 'Mandiri';
       case 'seabank':
       case 'sea bank':
         return 'SeaBank';
       case 'blu':
       case 'blu bca':
+      case 'blu by bca':
         return 'blu';
       case 'jenius':
       case 'bank btpn':
         return 'Jenius';
       case 'bsi':
       case 'bank bsi':
+      case 'byond':
+      case 'byond by bsi':
+      case 'bsi mobile':
         return 'BSI';
       case 'cimb':
       case 'cimb niaga':
+      case 'octo':
+      case 'octo mobile':
+      case 'octo clicks':
         return 'CIMB Niaga';
       case 'permata':
       case 'bank permata':
+      case 'permata me':
+      case 'permata mobile':
         return 'Permata';
       case 'gopay':
       case 'go-pay':

@@ -192,6 +192,22 @@ class AppLocalizations {
   String get recordPayment => isIndonesian ? 'Bayar Cicilan' : 'Record Payment';
   String get noDebtsYet => isIndonesian ? 'Belum ada catatan hutang' : 'No debt records yet';
   String get noLoansYet => isIndonesian ? 'Belum ada catatan piutang' : 'No loan records yet';
+  String get transactionNature => isIndonesian ? 'Tipe Transaksi' : 'Transaction Type';
+  String get cashLoan => isIndonesian ? 'Pinjaman Tunai' : 'Cash Loan';
+  String get nonCashTalangan => isIndonesian ? 'Talangan / Non-Tunai' : 'Non-Cash / Expense';
+  String get talanganDebtDesc => isIndonesian
+      ? 'Saldo dompet tidak berubah saat ini. Dompet dipotong saat Anda bayar nanti.'
+      : 'Wallet balance remains unchanged now. Deducted when you pay later.';
+  String get cashDebtDesc => isIndonesian
+      ? 'Saldo dompet bertambah sesuai nominal pinjaman.'
+      : 'Wallet balance increases by loan amount.';
+  String get talanganLoanDesc => isIndonesian
+      ? 'Saldo dompet tidak berubah saat ini. Dompet bertambah saat teman bayar nanti.'
+      : 'Wallet balance remains unchanged now. Added when friend pays later.';
+  String get cashLoanDesc => isIndonesian
+      ? 'Saldo dompet berkurang sesuai nominal yang dipinjamkan.'
+      : 'Wallet balance decreases by lent amount.';
+  String get updateWalletBalance => isIndonesian ? 'Perbarui Saldo Dompet' : 'Update Wallet Balance';
   String get saveLoanButton => isIndonesian ? 'Simpan Catatan' : 'Save Record';
 
   // ── 8. Statistik & Analisis ──────────────────────────────────────────────
@@ -509,11 +525,34 @@ class AppLocalizations {
   String get targetNameHint => isIndonesian ? 'Contoh: Gaji Kantor, Project Freelance' : 'e.g. Office Salary, Freelance Project';
   String get selectCycleType => isIndonesian ? 'Pilih Tipe Siklus' : 'Select Cycle Type';
   String get monthlyRoutine => isIndonesian ? 'Rutin Bulanan' : 'Monthly Routine';
+  String get monthlyRepeat => monthlyRoutine;
   String get monthlyRoutineDesc => isIndonesian ? 'Gaji pokok, uang saku' : 'Base salary, allowance';
+  String get monthlyRepeatSub => monthlyRoutineDesc;
+  String get intervalRoutine => isIndonesian ? 'Interval Hari' : 'Interval Days';
+  String get intervalRepeat => intervalRoutine;
+  String get intervalRoutineDesc => isIndonesian ? 'Tiap 28/14/7 hari' : 'Every 28/14/7 days';
+  String get intervalRepeatSub => intervalRoutineDesc;
+  String get intervalDaysLabel => isIndonesian ? 'Interval Perulangan (Hari)' : 'Repeat Interval (Days)';
+  String get intervalDaysHint => isIndonesian ? 'Misal: 28' : 'e.g. 28';
+  String everyNDays(int days) => isIndonesian ? 'Setiap $days hari sekali' : 'Every $days days';
+  String intervalScheduleDay(int days) => isIndonesian ? 'Tiap $days hari' : 'Every $days d';
+  String get intervalStartDateLabel => isIndonesian ? 'Mulai dari Tanggal' : 'Starting From Date';
+  String intervalNextDue(String date) => isIndonesian ? 'Berikutnya: $date' : 'Next: $date';
   String get oneTimeTarget => isIndonesian ? 'Sekali Saja' : 'One Time';
   String get oneTimeTargetDesc => isIndonesian ? 'Project lepas, bonus' : 'Freelance project, bonus';
+  String get oneTimeTargetSub => oneTimeTargetDesc;
   String get selectPayDate => isIndonesian ? 'Pilih Tanggal Penggajian / Masuk' : 'Select Payday / Incoming Date';
   String everyMonthDay(int day) => isIndonesian ? 'Setiap tanggal $day tiap bulan' : 'Every $day of the month';
+  String get selectMonthlyDateTitle => isIndonesian ? 'Pilih Tanggal Rutin' : 'Select Monthly Date';
+  String get selectMonthlyDateSubtitle => isIndonesian
+      ? 'Pilih tanggal berulang (1 - 31) untuk target pemasukan / gajian'
+      : 'Select a repeating day (1 - 31) for income / payday target';
+  String get quickSelect => isIndonesian ? 'Pilihan Cepat' : 'Quick Select';
+  String get selectThisDate => isIndonesian ? 'Gunakan Tanggal Ini' : 'Select This Date';
+  String confirmDaySelection(int day) => isIndonesian ? 'Gunakan Tanggal $day' : 'Confirm Day $day';
+  String targetRepeatInfo(int day) => isIndonesian
+      ? 'Target akan otomatis berulang setiap tanggal $day tiap bulannya.'
+      : 'Target will automatically repeat on day $day of every month.';
   String get selectScheduledDate => isIndonesian ? 'Pilih Tanggal Target Terjadwal' : 'Select Scheduled Target Date';
   String get tapToChangeDate => isIndonesian ? 'Ketuk untuk mengubah tanggal' : 'Tap to change date';
   String get saveChanges => isIndonesian ? 'Simpan Perubahan' : 'Save Changes';
@@ -650,6 +689,172 @@ class AppLocalizations {
   String get noOtherWalletsToMove => isIndonesian
       ? 'Tidak ada wallet lain untuk dipindahkan.'
       : 'No other wallets to move to.';
+
+  // ── 11b. Runway Kas & Perencana Belanja (Financial Planner) ─────────────
+  String get runwayPageTitle => isIndonesian ? 'Runway Kas & Siklus' : 'Cash Runway & Cycle';
+  String get howRunwayWorks => isIndonesian ? 'Cara Kerja Perhitungan' : 'How it works';
+  String get safeRunwayStatus => isIndonesian ? 'Kondisi Aman' : 'Safe Runway';
+  String get moderateRunwayStatus => isIndonesian ? 'Terkendali' : 'Moderate';
+  String get tightRunwayStatus => isIndonesian ? 'Anggaran Ketat' : 'Tight Budget';
+  String get paydayTodayStatus => isIndonesian ? 'Hari Gajian Tiba! 🎉' : 'Payday Today! 🎉';
+  String get noTargetStatus => isIndonesian ? 'Belum Ada Target' : 'No Target';
+  String get safeDailySpendingLimit => isIndonesian
+      ? 'MAKSIMAL PENGELUARAN HARIAN AMAN'
+      : 'SAFE DAILY SPENDING LIMIT';
+  String get noPrimaryTargetSet => isIndonesian
+      ? 'Belum menentukan target utama'
+      : 'No primary target set';
+  String get smartCalculationMatrix => isIndonesian
+      ? 'Matriks Kalkulasi Cerdas'
+      : 'Smart Calculation Matrix';
+  String get currentRealBalance => isIndonesian ? 'Saldo Dompet Riil' : 'Current Balance';
+  String get activeCashSubtitle => isIndonesian ? 'Kas aktif saat ini' : 'Available cash';
+  String get futureInflow => isIndonesian ? '(+) Pemasukan Masuk' : '(+) Future Inflow';
+  String scheduledInflowCount(int count) => isIndonesian
+      ? '$count rencana masuk'
+      : '$count scheduled';
+  String get scheduledCommitments => isIndonesian
+      ? '(-) Tagihan & Rencana'
+      : '(-) Commitments';
+  String plannedCommitmentCount(int count) => isIndonesian
+      ? '$count komitmen'
+      : '$count planned';
+  String get netSpendingPool => isIndonesian ? '(=) Dana Fleksibel' : '(=) Net Spending Pool';
+  String dividedAcrossDays(int days) => isIndonesian
+      ? 'Dibagi $days hari'
+      : 'Across $days days';
+  String get aiFinancialAdvisor => 'AI Financial Advisor';
+  String get tabInflows => isIndonesian ? '1. Pemasukan' : '1. Inflows';
+  String get tabBills => isIndonesian ? '2. Tagihan' : '2. Bills';
+  String get tabTimeline => isIndonesian ? '3. Simulasi' : '3. Timeline';
+  String get paydayAndIncomeTargets => isIndonesian
+      ? 'Daftar Gajian & Target Masuk'
+      : 'Payday & Income Targets';
+  String get noIncomeTargetsYet => isIndonesian
+      ? 'Belum ada target pemasukan'
+      : 'No income targets yet';
+  String get noIncomeTargetsDesc => isIndonesian
+      ? 'Tambahkan tanggal gajian kantor atau proyekan freelance Anda.'
+      : 'Add your payday or freelance milestones.';
+  String get addIncomeButton => isIndonesian ? '+ Tambah Pemasukan' : '+ Add Income';
+  String get primaryAnchorBadge => isIndonesian ? 'Anchor Utama' : 'Primary Anchor';
+  String everyMonthDayWithDate(int day, String date) => isIndonesian
+      ? 'Rutin tiap tgl $day • $date'
+      : 'Every ${day}th • $date';
+  String onceOnDate(String date) => isIndonesian
+      ? 'Sekali pada $date'
+      : 'Once on $date';
+  String estimatedAmountText(String amount) => isIndonesian
+      ? 'Estimasi: Rp $amount'
+      : 'Estimate: Rp $amount';
+  String get passedDate => isIndonesian ? 'Sudah lewat' : 'Passed';
+  String get setAsPrimaryAnchor => isIndonesian ? 'Jadikan Siklus Utama' : 'Set as Primary';
+  String get unsetPrimaryAnchor => isIndonesian ? 'Batalkan Anchor' : 'Unset Anchor';
+  String get scheduledBillsAndCommitments => isIndonesian
+      ? 'Daftar Tagihan & Komitmen'
+      : 'Scheduled Bills & Commitments';
+  String get noPlannedCommitmentsYet => isIndonesian
+      ? 'Belum ada tagihan terencana'
+      : 'No planned commitments yet';
+  String get noPlannedCommitmentsDesc => isIndonesian
+      ? 'Catat tagihan rutin (Wifi, Kost, Listrik) atau rencana belanja agar tidak mengganggu jatah harian.'
+      : 'Track upcoming bills (Wifi, Rent, Utility) to protect your daily allowance.';
+  String get addBillButton => isIndonesian ? '+ Tambah Tagihan' : '+ Add Bill';
+  String get paidStatus => isIndonesian ? 'Lunas' : 'Paid';
+  String get unpaidStatus => isIndonesian ? 'Belum Lunas' : 'Unpaid';
+  String dueOnDate(String date) => isIndonesian
+      ? 'Jatuh tempo: $date'
+      : 'Due: $date';
+  String monthlyOnDayWithDate(int day, String date) => isIndonesian
+      ? 'Rutin tgl $day • $date'
+      : 'Monthly ${day}th • $date';
+  String get markAsPaidPlanner => isIndonesian ? 'Tandai Sudah Lunas' : 'Mark as Paid';
+  String get markAsUnpaidPlanner => isIndonesian ? 'Tandai Belum Lunas' : 'Mark as Unpaid';
+  String get simulationNotActive => isIndonesian ? 'Simulasi belum aktif' : 'Simulation not active';
+  String get simulationNotActiveDesc => isIndonesian
+      ? 'Atur target pemasukan untuk melihat proyeksi pergerakan saldo.'
+      : 'Set targets to view cashflow projection.';
+  String get setTargetButton => isIndonesian ? '+ Atur Target' : '+ Set Target';
+  String get cycleCashflowProjection => isIndonesian
+      ? 'Proyeksi Alur Kas Siklus Ini'
+      : 'Cycle Cashflow Projection';
+  String get currentBalanceTimeline => isIndonesian ? 'Saldo Saat Ini' : 'Current Balance';
+  String get activeWalletBalanceDesc => isIndonesian
+      ? 'Saldo aktif seluruh dompet'
+      : 'Active wallet balance';
+  String get scheduledIncomeDesc => isIndonesian
+      ? 'Estimasi pemasukan terjadwal'
+      : 'Scheduled income inflow';
+  String get scheduledExpenseDesc => isIndonesian
+      ? 'Rencana pengeluaran / tagihan'
+      : 'Scheduled bill / expense';
+  String get endOfCycleDesc => isIndonesian
+      ? 'Akhir siklus & gajian tiba'
+      : 'End of cycle & payday arrives';
+  String balanceTimelineLabel(String amount) => isIndonesian
+      ? 'Saldo: Rp $amount'
+      : 'Balance: Rp $amount';
+  String get editIncomeTargetTitle => isIndonesian
+      ? 'Ubah Target Pemasukan'
+      : 'Edit Income Target';
+  String get addIncomeTargetTitle => isIndonesian
+      ? 'Tambah Target Pemasukan'
+      : 'Add Income Target';
+  String get incomeSourceNameLabel => isIndonesian
+      ? 'Nama Target / Sumber Pemasukan'
+      : 'Target / Source Name';
+  String get incomeSourceHint => isIndonesian
+      ? 'Misal: Gaji Kantor, Proyek Freelance'
+      : 'e.g. Salary, Freelance';
+  String get estimatedAmountOptional => isIndonesian
+      ? 'Estimasi Nominal (Opsional)'
+      : 'Estimated Amount (Optional)';
+  String get oneTime => isIndonesian ? 'Satu Kali' : 'One Time';
+  String get paydayDayOfMonthLabel => isIndonesian
+      ? 'Tanggal Gajian Setiap Bulan: (1-31)'
+      : 'Payday Day of Month: (1-31)';
+  String dayChip(int d) => isIndonesian ? 'Tgl $d' : 'Day $d';
+  String get setAsPrimaryCycleAnchor => isIndonesian
+      ? 'Jadikan Siklus Utama (Anchor)'
+      : 'Set as Primary Cycle Anchor';
+  String get primaryAnchorExplanation => isIndonesian
+      ? 'Perhitungan batas belanja harian akan dihitung bertahan hingga tanggal ini tiba.'
+      : 'Daily allowance calculates survival until this target date.';
+  String get saveTargetButton => isIndonesian ? 'Simpan Target' : 'Save Target';
+  String get editScheduledExpenseTitle => isIndonesian
+      ? 'Ubah Tagihan / Rencana Belanja'
+      : 'Edit Scheduled Expense';
+  String get addScheduledExpenseTitle => isIndonesian
+      ? 'Tambah Tagihan / Rencana Belanja'
+      : 'Add Scheduled Expense';
+  String get billNameLabel => isIndonesian
+      ? 'Nama Tagihan / Belanja'
+      : 'Bill / Expense Name';
+  String get billNameHint => isIndonesian
+      ? 'Misal: Wifi Indihome, Bayar Kost, Servis Motor'
+      : 'e.g. Wifi, Rent, Service';
+  String get billAmountLabel => isIndonesian ? 'Nominal Tagihan' : 'Amount';
+  String get dueDateEveryMonthLabel => isIndonesian
+      ? 'Jatuh Tempo Setiap Tanggal: (1-31)'
+      : 'Due Date Every Month: (1-31)';
+  String get saveBillButton => isIndonesian ? 'Simpan Tagihan' : 'Save Expense';
+  String get howRunwayWorksTitle => isIndonesian
+      ? 'Cara Kerja Runway Finansial'
+      : 'How Cash Runway Works';
+  String get howRunwayWorksDesc => isIndonesian
+      ? 'Fitur ini menghitung batas maksimal pengeluaran harian Anda agar saldo tetap aman hingga tanggal gajian utama berikutnya tiba.\n\n'
+        'Rumus Cerdas:\n'
+        '1. Dana Bersih = Saldo Dompet Saat Ini + Pemasukan Antara - Tagihan/Komitmen Belanja.\n'
+        '2. Jatah Harian = Dana Bersih ÷ Sisa Hari Menuju Gajian Utama.\n\n'
+        'Dengan begitu, jika Anda memiliki gajian kedua di tengah bulan (misal tgl 10) atau tagihan (misal tgl 5), pengeluaran harian akan disesuaikan secara proporsional dan tidak membuat Anda boros di awal bulan.'
+      : 'This feature calculates the maximum safe daily spending limit to ensure your cash survives until the next primary payday.\n\n'
+        'Formula:\n'
+        '1. Net Pool = Current Balance + Upcoming Inflows - Planned Bills.\n'
+        '2. Safe Daily Limit = Net Pool ÷ Days to Primary Anchor.\n\n'
+        'This ensures multi-income events (e.g. 10th) and bills (e.g. 5th) are factored across your full payday cycle without premature overspending.';
+  String get defaultTargetTitle => isIndonesian
+      ? 'Akhir Bulan / Gajian Utama'
+      : 'End of Month / Primary Payday';
 
   // ── 12. Dialog, Notifikasi, & Tombol Umum ─────────────────────────────────
   String get cancel => isIndonesian ? 'Batal' : 'Cancel';

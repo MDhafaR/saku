@@ -102,7 +102,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   : null;
 
               return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 140.h),
+                padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 150.h),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

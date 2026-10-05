@@ -1,0 +1,183 @@
+import 'dart:convert';
+
+/// Tipe pengeluaran terencana
+enum PlannedExpenseType {
+  repeat,   // Berulang setiap bulan pada tanggal tertentu (misal tagihan Wifi tgl 5)
+  interval, // Berulang setiap N hari (misal setiap 28 hari sekali)
+  once,     // Satu kali pada tanggal spesifik (misal beli sepatu tgl 12)
+}
+
+/// Model untuk pengeluaran terencana, tagihan rutin, atau komitmen belanja
+class PlannedExpense {
+  final String id;
+  final String title;
+  final double amount;
+  final PlannedExpenseType type;
+  final int? dayOfMonth; // 1-31 (untuk tipe repeat)
+  final int? intervalDays; // N hari (misal 28, 14, 7 untuk tipe interval)
+  final DateTime? startDate; // Tanggal awal / anchor untuk tipe interval
+  final DateTime? specificDate; // (untuk tipe once)
+  final String? category;
+  final bool isPaid; // Ditandai lunas / sudah dibayar agar tidak memotong saldo dobel
+  final bool isEnabled;
+  final DateTime createdAt;
+
+  const PlannedExpense({
+    required this.id,
+    required this.title,
+    required this.amount,
+    required this.type,
+    this.dayOfMonth,
+    this.intervalDays,
+    this.startDate,
+    this.specificDate,
+    this.category,
+    this.isPaid = false,
+    this.isEnabled = true,
+    required this.createdAt,
+  });
+
+  bool get isRepeat => type == PlannedExpenseType.repeat;
+  bool get isInterval => type == PlannedExpenseType.interval;
+  bool get isOnce => type == PlannedExpenseType.once;
+
+  /// Menghitung tanggal jatuh tempo terdekat berikutnya dari tanggal referensi [fromDate]
+  DateTime? getNextOccurrence(DateTime fromDate) {
+    if (!isEnabled) return null;
+
+    final refDate = DateTime(fromDate.year, fromDate.month, fromDate.day);
+
+    if (type == PlannedExpenseType.once) {
+      if (specificDate == null) return null;
+      final target = DateTime(
+        specificDate!.year,
+        specificDate!.month,
+        specificDate!.day,
+      );
+      if (target.isBefore(refDate)) return null;
+      return target;
+    } else if (type == PlannedExpenseType.interval) {
+      // Siklus interval setiap N hari
+      final baseDate = startDate ?? createdAt;
+      final base = DateTime(baseDate.year, baseDate.month, baseDate.day);
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+
+      if (!base.isBefore(refDate)) {
+        return base;
+      }
+
+      final diffDays = refDate.difference(base).inDays;
+      final intervalsPassed = diffDays ~/ interval;
+      var candidate = base.add(Duration(days: intervalsPassed * interval));
+      if (candidate.isBefore(refDate)) {
+        candidate = candidate.add(Duration(days: interval));
+      }
+      return candidate;
+    } else {
+      final targetDay = dayOfMonth ?? 1;
+      final daysInThisMonth = _getDaysInMonth(refDate.year, refDate.month);
+      final clampedDayThisMonth = targetDay.clamp(1, daysInThisMonth);
+      final thisMonthTarget = DateTime(refDate.year, refDate.month, clampedDayThisMonth);
+
+      if (!thisMonthTarget.isBefore(refDate)) {
+        return thisMonthTarget;
+      }
+
+      int nextMonth = refDate.month + 1;
+      int nextYear = refDate.year;
+      if (nextMonth > 12) {
+        nextMonth = 1;
+        nextYear++;
+      }
+
+      final daysInNextMonth = _getDaysInMonth(nextYear, nextMonth);
+      final clampedDayNextMonth = targetDay.clamp(1, daysInNextMonth);
+      return DateTime(nextYear, nextMonth, clampedDayNextMonth);
+    }
+  }
+
+  static int _getDaysInMonth(int year, int month) {
+    return DateTime(year, month + 1, 0).day;
+  }
+
+  PlannedExpense copyWith({
+    String? id,
+    String? title,
+    double? amount,
+    PlannedExpenseType? type,
+    int? dayOfMonth,
+    int? intervalDays,
+    DateTime? startDate,
+    DateTime? specificDate,
+    String? category,
+    bool? isPaid,
+    bool? isEnabled,
+    DateTime? createdAt,
+  }) {
+    return PlannedExpense(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      amount: amount ?? this.amount,
+      type: type ?? this.type,
+      dayOfMonth: dayOfMonth ?? this.dayOfMonth,
+      intervalDays: intervalDays ?? this.intervalDays,
+      startDate: startDate ?? this.startDate,
+      specificDate: specificDate ?? this.specificDate,
+      category: category ?? this.category,
+      isPaid: isPaid ?? this.isPaid,
+      isEnabled: isEnabled ?? this.isEnabled,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'title': title,
+      'amount': amount,
+      'type': type.name,
+      'dayOfMonth': dayOfMonth,
+      'intervalDays': intervalDays,
+      'startDate': startDate?.toIso8601String(),
+      'specificDate': specificDate?.toIso8601String(),
+      'category': category,
+      'isPaid': isPaid,
+      'isEnabled': isEnabled,
+      'createdAt': createdAt.toIso8601String(),
+    };
+  }
+
+  factory PlannedExpense.fromMap(Map<String, dynamic> map) {
+    PlannedExpenseType parsedType;
+    final typeStr = map['type'] as String?;
+    if (typeStr == 'once') {
+      parsedType = PlannedExpenseType.once;
+    } else if (typeStr == 'interval') {
+      parsedType = PlannedExpenseType.interval;
+    } else {
+      parsedType = PlannedExpenseType.repeat;
+    }
+
+    return PlannedExpense(
+      id: map['id'] as String,
+      title: map['title'] as String,
+      amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+      type: parsedType,
+      dayOfMonth: map['dayOfMonth'] as int?,
+      intervalDays: map['intervalDays'] as int?,
+      startDate: map['startDate'] != null ? DateTime.tryParse(map['startDate'] as String) : null,
+      specificDate: map['specificDate'] != null ? DateTime.tryParse(map['specificDate'] as String) : null,
+      category: map['category'] as String?,
+      isPaid: map['isPaid'] as bool? ?? false,
+      isEnabled: map['isEnabled'] as bool? ?? true,
+      createdAt: map['createdAt'] != null
+          ? (DateTime.tryParse(map['createdAt'] as String) ?? DateTime.now())
+          : DateTime.now(),
+    );
+  }
+
+  String toJson() => json.encode(toMap());
+
+  factory PlannedExpense.fromJson(String source) =>
+      PlannedExpense.fromMap(json.decode(source) as Map<String, dynamic>);
+}

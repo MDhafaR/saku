@@ -483,6 +483,30 @@ class CategoryIconCatalog {
           keywords: ['transfer', 'pindah', 'mutasi', 'swap', 'kirim', 'antar dompet', 'exchange'],
           icon: HugeIcons.strokeRoundedTransaction,
         ),
+        CategoryIconItem(
+          key: 'huge_check_circle',
+          label: 'Pelunasan / Lunas',
+          keywords: ['lunas', 'selesai', 'bayar', 'done', 'check', 'payment', 'terima piutang', 'pelunasan'],
+          icon: HugeIcons.strokeRoundedCheckmarkCircle02,
+        ),
+        CategoryIconItem(
+          key: 'huge_adjustment',
+          label: 'Penyesuaian Saldo',
+          keywords: ['penyesuaian', 'saldo', 'adjust', 'tune', 'balance', 'koreksi'],
+          icon: HugeIcons.strokeRoundedSlidersHorizontal,
+        ),
+        CategoryIconItem(
+          key: 'huge_loan',
+          label: 'Pinjaman Diberikan (Piutang)',
+          keywords: ['piutang', 'pinjam', 'pinjaman', 'loan', 'lend', 'kasih pinjam', 'talangan'],
+          icon: HugeIcons.strokeRoundedArrowUpRight01,
+        ),
+        CategoryIconItem(
+          key: 'huge_debt',
+          label: 'Pinjaman Masuk (Hutang)',
+          keywords: ['hutang', 'debt', 'borrow', 'terima pinjaman', 'pinjam uang'],
+          icon: HugeIcons.strokeRoundedArrowDownLeft01,
+        ),
       ],
     ),
 
@@ -549,7 +573,10 @@ class CategoryIconCatalog {
         return HugeIcons.strokeRoundedBank;
       case 'credit_card':
       case 'credit_card_outlined':
+      case 'credit_card_rounded':
       case 'huge_credit_card':
+      case 'pay_later':
+      case 'talangan':
         return HugeIcons.strokeRoundedCreditCard;
       case 'cash':
       case 'money':
@@ -580,6 +607,60 @@ class CategoryIconCatalog {
       case 'coins':
       case 'huge_coins':
         return HugeIcons.strokeRoundedCoins01;
+
+      // Debt & Loans Aliases
+      case 'check_circle':
+      case 'check_circle_outlined':
+      case 'check_circle_rounded':
+      case 'check':
+      case 'done':
+      case 'huge_check_circle':
+      case 'checkmark':
+      case 'debt_payment':
+      case 'pelunasan':
+        return HugeIcons.strokeRoundedCheckmarkCircle02;
+      case 'arrow_upward':
+      case 'arrow_up':
+      case 'huge_arrow_up':
+      case 'lend':
+      case 'loan':
+      case 'piutang':
+      case 'huge_loan':
+      case 'upload':
+        return HugeIcons.strokeRoundedArrowUpRight01;
+      case 'arrow_downward':
+      case 'arrow_down':
+      case 'huge_arrow_down':
+      case 'borrow':
+      case 'debt':
+      case 'hutang':
+      case 'huge_debt':
+      case 'download':
+        return HugeIcons.strokeRoundedArrowDownLeft01;
+      case 'hand_coins':
+      case 'handshake':
+      case 'hand_helping':
+        return HugeIcons.strokeRoundedHandCoins;
+
+      // Balance Adjustment & Settings
+      case 'tune':
+      case 'tune_rounded':
+      case 'tune_outlined':
+      case 'balance_adjustment':
+      case 'adjustment':
+      case 'balance':
+      case 'huge_adjustment':
+      case 'equalizer':
+      case 'sliders':
+      case 'penyesuaian':
+      case 'penyesuaian_saldo':
+        return HugeIcons.strokeRoundedSlidersHorizontal;
+      case 'settings':
+      case 'settings_outlined':
+      case 'settings_rounded':
+      case 'huge_settings':
+      case 'gear':
+        return HugeIcons.strokeRoundedSettings01;
 
       // Category Aliases
       case 'restaurant':

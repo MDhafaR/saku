@@ -36,26 +36,29 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
           l10n.selectWalletTitle,
           style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurface,
+            color: cs.onSurface,
             fontSize: 14.sp,
             fontWeight: FontWeight.w600,
           ),
         ),
         centerTitle: true,
-        backgroundColor: Theme.of(context).colorScheme.surface,
+        backgroundColor: cs.surface,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: IconButton(
           icon: Icon(
             Icons.arrow_back_ios_new,
-            color: Theme.of(context).colorScheme.onSurface,
+            color: cs.onSurface,
             size: 20.sp,
           ),
           onPressed: () => Navigator.pop(context),
@@ -100,11 +103,21 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
                             vertical: 16.h,
                           ),
                           decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface,
+                            color: cs.surface,
                             borderRadius: BorderRadius.circular(16.r),
+                            border: isDark
+                                ? Border.all(
+                                    color: cs.outlineVariant.withValues(
+                                      alpha: 0.25,
+                                    ),
+                                    width: 1,
+                                  )
+                                : null,
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.05),
+                                color: Colors.black.withValues(
+                                  alpha: isDark ? 0.2 : 0.05,
+                                ),
                                 blurRadius: 6,
                                 offset: const Offset(0, 2),
                               ),
@@ -138,7 +151,7 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
                                       style: TextStyle(
                                         fontSize: 14.sp,
                                         fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF111111),
+                                        color: cs.onSurface,
                                       ),
                                     ),
                                     SizedBox(height: 2.h),
@@ -146,7 +159,7 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
                                       'Rp ${CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0))}',
                                       style: TextStyle(
                                         fontSize: 13.sp,
-                                        color: const Color(0xFF6B7280),
+                                        color: cs.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
@@ -155,7 +168,7 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
                               // Arrow
                               Icon(
                                 Icons.chevron_right,
-                                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
+                                color: cs.onSurface.withValues(alpha: 0.4),
                                 size: 22.sp,
                               ),
                             ],
@@ -175,8 +188,12 @@ class _WalletSelectionPageState extends State<WalletSelectionPage> {
           );
           _loadWallets();
         },
-        backgroundColor: const Color(0xFF111111),
-        child: Icon(Icons.add, color: Colors.white, size: 24.sp),
+        backgroundColor: isDark ? cs.primary : const Color(0xFF111111),
+        child: Icon(
+          Icons.add,
+          color: isDark ? Colors.black : Colors.white,
+          size: 24.sp,
+        ),
       ),
     );
   }

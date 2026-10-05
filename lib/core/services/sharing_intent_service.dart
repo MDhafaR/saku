@@ -16,10 +16,16 @@ class SharingIntentService {
   StreamSubscription? _textIntentSub;
   StreamSubscription? _mediaIntentSub;
 
-  final _intentsController = StreamController<List<VoiceIntentModel>>.broadcast();
+  final _intentsController =
+      StreamController<List<VoiceIntentModel>>.broadcast();
+
+  /// Cache file path yang baru saja diproses untuk mencegah duplikasi event dari stream & cold-start
+  final Map<String, DateTime> _recentlyProcessedMedia = {};
+  bool _isProcessing = false;
 
   /// Stream yang memancarkan daftar [VoiceIntentModel] yang berhasil diekstrak
-  Stream<List<VoiceIntentModel>> get onIntentsReceived => _intentsController.stream;
+  Stream<List<VoiceIntentModel>> get onIntentsReceived =>
+      _intentsController.stream;
 
   /// Inisialisasi listener untuk background & cold-start sharing
   void initSharingListener() {
@@ -34,7 +40,9 @@ class SharingIntentService {
     );
 
     // 2. Tangani Shared Media saat app dibuka dari cold start
-    ReceiveSharingIntent.instance.getInitialMedia().then((List<SharedMediaFile> files) async {
+    ReceiveSharingIntent.instance.getInitialMedia().then((
+      List<SharedMediaFile> files,
+    ) async {
       if (files.isNotEmpty) {
         await _processIncomingMedia(files);
         ReceiveSharingIntent.instance.reset();
@@ -50,14 +58,38 @@ class SharingIntentService {
     }
   }
 
-  /// Memproses file gambar melalui Offline Google ML Kit OCR
+  /// Memproses file gambar melalui Offline Google ML Kit OCR dengan deduplikasi otomatis
   Future<void> _processIncomingMedia(List<SharedMediaFile> files) async {
+    if (files.isEmpty || _isProcessing) return;
+
+    final now = DateTime.now();
+    // Bersihkan entri cache yang lebih lama dari 10 detik
+    _recentlyProcessedMedia.removeWhere(
+      (_, time) => now.difference(time).inSeconds > 10,
+    );
+
+    // Filter file yang belum diproses dalam 4 detik terakhir
+    final newFiles = <SharedMediaFile>[];
+    for (final file in files) {
+      final path = file.path;
+      if (path.isEmpty) continue;
+      final lastProcessed = _recentlyProcessedMedia[path];
+      if (lastProcessed == null ||
+          now.difference(lastProcessed).inMilliseconds > 4000) {
+        _recentlyProcessedMedia[path] = now;
+        newFiles.add(file);
+      }
+    }
+
+    if (newFiles.isEmpty) return;
+
+    _isProcessing = true;
     final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
 
     try {
       final combinedExtractedIntents = <VoiceIntentModel>[];
 
-      for (final file in files) {
+      for (final file in newFiles) {
         final path = file.path;
         if (path.isEmpty) continue;
 
@@ -69,7 +101,8 @@ class SharingIntentService {
             lower.endsWith('.webp') ||
             lower.endsWith('.bmp')) {
           final inputImage = InputImage.fromFilePath(path);
-          final RecognizedText recognizedText = await textRecognizer.processImage(inputImage);
+          final RecognizedText recognizedText = await textRecognizer
+              .processImage(inputImage);
           final ocrText = recognizedText.text;
 
           debugPrint('[SharingIntentService] OCR Raw Output:\n$ocrText');
@@ -90,6 +123,7 @@ class SharingIntentService {
       debugPrint('[SharingIntentService] Error processing OCR image: $e');
     } finally {
       await textRecognizer.close();
+      _isProcessing = false;
     }
   }
 

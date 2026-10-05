@@ -21,32 +21,32 @@ class PeriodDateNavigator extends StatelessWidget {
   });
 
   void _onPrevious() {
-    switch (period) {
-      case 'Daily':
+    switch (period.toLowerCase()) {
+      case 'daily':
         onDateChanged(
           DateTime(targetDate.year, targetDate.month, targetDate.day - 1),
         );
         break;
-      case 'Monthly':
+      case 'monthly':
         onDateChanged(DateTime(targetDate.year, targetDate.month - 1, 1));
         break;
-      case 'Yearly':
+      case 'yearly':
         onDateChanged(DateTime(targetDate.year - 1, 1, 1));
         break;
     }
   }
 
   void _onNext() {
-    switch (period) {
-      case 'Daily':
+    switch (period.toLowerCase()) {
+      case 'daily':
         onDateChanged(
           DateTime(targetDate.year, targetDate.month, targetDate.day + 1),
         );
         break;
-      case 'Monthly':
+      case 'monthly':
         onDateChanged(DateTime(targetDate.year, targetDate.month + 1, 1));
         break;
-      case 'Yearly':
+      case 'yearly':
         onDateChanged(DateTime(targetDate.year + 1, 1, 1));
         break;
     }
@@ -250,14 +250,14 @@ class PeriodDateNavigator extends StatelessWidget {
 
   String _formatDateLabel(BuildContext context) {
     final l10n = context.l10n;
-    switch (period) {
-      case 'Daily':
+    switch (period.toLowerCase()) {
+      case 'daily':
         return DateFormat('d MMMM yyyy', l10n.dateLocaleCode).format(targetDate);
-      case 'Monthly':
+      case 'monthly':
         return DateFormat('MMMM yyyy', l10n.dateLocaleCode).format(targetDate);
-      case 'Yearly':
+      case 'yearly':
         return DateFormat('yyyy').format(targetDate);
-      case 'Custom':
+      case 'custom':
         if (customRange != null) {
           final start = DateFormat('dd/MM/yyyy').format(customRange!.start);
           final end = DateFormat('dd/MM/yyyy').format(customRange!.end);
@@ -271,7 +271,7 @@ class PeriodDateNavigator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (period == 'All') {
+    if (period.toLowerCase() == 'all') {
       return const SizedBox.shrink();
     }
 
@@ -282,7 +282,7 @@ class PeriodDateNavigator extends StatelessWidget {
         : const Color(0xFFF3F4F6);
 
     // For Custom, render single compact badge showing the range
-    if (period == 'Custom') {
+    if (period.toLowerCase() == 'custom') {
       return Container(
         width: double.infinity,
         padding: EdgeInsets.symmetric(vertical: 4.h),
@@ -350,11 +350,12 @@ class PeriodDateNavigator extends StatelessWidget {
           ),
           GestureDetector(
             onTap: () {
-              if (period == 'Daily') {
+              final p = period.toLowerCase();
+              if (p == 'daily') {
                 _showDatePicker(context);
-              } else if (period == 'Monthly') {
+              } else if (p == 'monthly') {
                 _showMonthYearPicker(context);
-              } else if (period == 'Yearly') {
+              } else if (p == 'yearly') {
                 _showYearPicker(context);
               }
             },

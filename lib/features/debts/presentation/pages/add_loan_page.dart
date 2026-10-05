@@ -5,15 +5,24 @@ import 'package:intl/intl.dart';
 import '../../../../core/injection.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/presentation/components/category_icon.dart';
+import '../../../../core/presentation/components/editable_amount_field.dart';
 import '../../../../core/presentation/components/saku_toast.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_input_helper.dart';
 import '../../../transactions/presentation/components/custom_numpad.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../cubit/debt_cubit.dart';
 
 class AddLoanPage extends StatefulWidget {
-  const AddLoanPage({super.key});
+  final Debt? debtToEdit;
+  final Person? personToEdit;
+
+  const AddLoanPage({
+    super.key,
+    this.debtToEdit,
+    this.personToEdit,
+  });
 
   @override
   State<AddLoanPage> createState() => _AddLoanPageState();
@@ -24,21 +33,43 @@ class _AddLoanPageState extends State<AddLoanPage> {
   List<Wallet> _wallets = [];
   Wallet? _selectedWallet;
   bool _isWalletDropdownOpen = false;
+  bool _isCash = false; // false = Talangan / Non-Tunai, true = Pinjaman Tunai
 
   bool isDebt = true; // "Saya Hutang" = true, "Pinjamkan" = false
-  String _amount = '0';
+  late final TextEditingController _amountController;
   bool _isNumpadVisible = false;
-  final TextEditingController _contactController = TextEditingController();
-  final TextEditingController _noteController = TextEditingController();
+  late final TextEditingController _contactController;
+  late final TextEditingController _noteController;
   final FocusNode _contactFocusNode = FocusNode();
   final FocusNode _noteFocusNode = FocusNode();
-  DateTime _transactionDate = DateTime.now();
-  DateTime _dueDate = DateTime.now().add(const Duration(days: 30));
-  bool _hasDueDate = true;
+  late DateTime _transactionDate;
+  late DateTime _dueDate;
+  late bool _hasDueDate;
 
   @override
   void initState() {
     super.initState();
+    final editDebt = widget.debtToEdit;
+    if (editDebt != null) {
+      isDebt = editDebt.type == 'debt';
+      _amountController = TextEditingController(
+        text: CurrencyFormatter.format(editDebt.totalAmount.toStringAsFixed(0)),
+      );
+      _contactController = TextEditingController(text: widget.personToEdit?.name ?? '');
+      _noteController = TextEditingController(text: editDebt.description);
+      _transactionDate = editDebt.createdAt;
+      _dueDate = editDebt.dueDate ?? DateTime.now().add(const Duration(days: 30));
+      _hasDueDate = editDebt.dueDate != null;
+      _isCash = isDebt ? (editDebt.walletId != null) : true;
+    } else {
+      _amountController = TextEditingController(text: '0');
+      _contactController = TextEditingController();
+      _noteController = TextEditingController();
+      _transactionDate = DateTime.now();
+      _dueDate = DateTime.now().add(const Duration(days: 30));
+      _hasDueDate = true;
+      _isCash = !isDebt;
+    }
     _loadWallets();
   }
 
@@ -46,7 +77,10 @@ class _AddLoanPageState extends State<AddLoanPage> {
     final wallets = await _cubit.getWallets();
     setState(() {
       _wallets = wallets;
-      if (wallets.isNotEmpty) {
+      if (widget.debtToEdit?.walletId != null) {
+        final matched = wallets.where((w) => w.id == widget.debtToEdit!.walletId);
+        _selectedWallet = matched.isNotEmpty ? matched.first : (wallets.isNotEmpty ? wallets.first : null);
+      } else if (wallets.isNotEmpty && _selectedWallet == null) {
         _selectedWallet = wallets.first;
       }
     });
@@ -54,6 +88,7 @@ class _AddLoanPageState extends State<AddLoanPage> {
 
   @override
   void dispose() {
+    _amountController.dispose();
     _contactController.dispose();
     _noteController.dispose();
     _contactFocusNode.dispose();
@@ -61,24 +96,33 @@ class _AddLoanPageState extends State<AddLoanPage> {
     super.dispose();
   }
 
+  String get _amount =>
+      CurrencyInputHelper.extractRawDigits(_amountController.text);
+
   void _onKeyPressed(String value) {
+    final res = CurrencyInputHelper.insertKey(
+      currentText: _amountController.text,
+      selection: _amountController.selection,
+      key: value,
+    );
     setState(() {
-      if (_amount == '0') {
-        _amount = value;
-      } else {
-        _amount += value;
-      }
+      _amountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
   void _onDelete() {
+    final res = CurrencyInputHelper.deleteKey(
+      currentText: _amountController.text,
+      selection: _amountController.selection,
+    );
     setState(() {
-      if (_amount.isNotEmpty) {
-        _amount = _amount.substring(0, _amount.length - 1);
-        if (_amount.isEmpty) {
-          _amount = '0';
-        }
-      }
+      _amountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
@@ -154,25 +198,47 @@ class _AddLoanPageState extends State<AddLoanPage> {
 
   Future<void> _saveDebt() async {
     final l10n = context.l10n;
-    if (_amount == '0' || _contactController.text.isEmpty) {
+    if (_amount == '0' || _contactController.text.trim().isEmpty) {
       SakuToast.showError(context, l10n.completeDataError);
       return;
     }
 
-    final amount = double.parse(_amount);
+    if (!isDebt && _selectedWallet == null) {
+      SakuToast.showError(context, l10n.selectWallet);
+      return;
+    }
 
-    await _cubit.addDebt(
-      contactName: _contactController.text,
-      totalAmount: amount,
-      type: isDebt ? 'debt' : 'loan',
-      transactionDate: _transactionDate,
-      dueDate: _hasDueDate ? _dueDate : null,
-      description: _noteController.text,
-      walletId: _selectedWallet?.id,
-    );
+    final amount = double.parse(_amount);
+    final useWallet = !isDebt || _isCash;
+    final walletId = useWallet ? _selectedWallet?.id : null;
+
+    if (widget.debtToEdit != null) {
+      await _cubit.updateDebt(
+        debtId: widget.debtToEdit!.id,
+        contactName: _contactController.text.trim(),
+        totalAmount: amount,
+        type: isDebt ? 'debt' : 'loan',
+        transactionDate: _transactionDate,
+        dueDate: _hasDueDate ? _dueDate : null,
+        description: _noteController.text.trim(),
+        walletId: walletId,
+        updateWallet: useWallet,
+      );
+    } else {
+      await _cubit.addDebt(
+        contactName: _contactController.text.trim(),
+        totalAmount: amount,
+        type: isDebt ? 'debt' : 'loan',
+        transactionDate: _transactionDate,
+        dueDate: _hasDueDate ? _dueDate : null,
+        description: _noteController.text.trim(),
+        walletId: walletId,
+        updateWallet: useWallet,
+      );
+    }
 
     if (mounted) {
-      Navigator.pop(context);
+      Navigator.pop(context, true);
     }
   }
 
@@ -287,7 +353,10 @@ class _AddLoanPageState extends State<AddLoanPage> {
                               _contactFocusNode.unfocus();
                               _noteFocusNode.unfocus();
                               FocusScope.of(context).unfocus();
-                              setState(() => isDebt = false);
+                              setState(() {
+                                isDebt = false;
+                                _isCash = true;
+                              });
                             },
                             child: Container(
                               padding: EdgeInsets.symmetric(vertical: 8.h),
@@ -334,22 +403,22 @@ class _AddLoanPageState extends State<AddLoanPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         // Amount Section - Interactive with Numpad Toggle
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            _contactFocusNode.unfocus();
-                            _noteFocusNode.unfocus();
-                            FocusScope.of(context).unfocus();
-                            setState(() {
-                              _isNumpadVisible = !_isNumpadVisible;
-                            });
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 14.h),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Row(
+                        Padding(
+                          padding: EdgeInsets.symmetric(vertical: 14.h),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  _contactFocusNode.unfocus();
+                                  _noteFocusNode.unfocus();
+                                  FocusScope.of(context).unfocus();
+                                  setState(() {
+                                    _isNumpadVisible = !_isNumpadVisible;
+                                  });
+                                },
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Text(
@@ -370,38 +439,67 @@ class _AddLoanPageState extends State<AddLoanPage> {
                                     ),
                                   ],
                                 ),
-                                SizedBox(height: 6.h),
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 14.w,
-                                    vertical: 4.h,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _isNumpadVisible
-                                        ? feedbackColor.withValues(alpha: 0.08)
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(12.r),
-                                    border: Border.all(
-                                      color: _isNumpadVisible
-                                          ? feedbackColor.withValues(alpha: 0.3)
-                                          : Colors.transparent,
-                                      width: 1,
+                              ),
+                              SizedBox(height: 6.h),
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  _contactFocusNode.unfocus();
+                                  _noteFocusNode.unfocus();
+                                  FocusScope.of(context).unfocus();
+                                  if (!_isNumpadVisible) {
+                                    setState(() => _isNumpadVisible = true);
+                                  }
+                                },
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Center(
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 200),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 14.w,
+                                        vertical: 4.h,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _isNumpadVisible
+                                            ? feedbackColor.withValues(alpha: 0.08)
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(12.r),
+                                        border: Border.all(
+                                          color: _isNumpadVisible
+                                              ? feedbackColor.withValues(alpha: 0.3)
+                                              : Colors.transparent,
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: EditableAmountField(
+                                        controller: _amountController,
+                                        fontSize: 28.sp,
+                                        prefixFontSize: 20.sp,
+                                        color: feedbackColor,
+                                        prefixColor: feedbackColor.withValues(alpha: 0.7),
+                                        onTap: () {
+                                          _contactFocusNode.unfocus();
+                                          _noteFocusNode.unfocus();
+                                          FocusScope.of(context).unfocus();
+                                          if (!_isNumpadVisible) {
+                                            setState(() => _isNumpadVisible = true);
+                                          }
+                                        },
+                                        onClear: () {
+                                          setState(() {
+                                            _amountController.value = const TextEditingValue(
+                                              text: '0',
+                                              selection: TextSelection.collapsed(offset: 1),
+                                            );
+                                          });
+                                        },
+                                      ),
                                     ),
                                   ),
-                                  child: Text(
-                                    'Rp ${CurrencyFormatter.format(_amount)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .displayMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                          color: feedbackColor,
-                                        ),
-                                  ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
 
@@ -456,8 +554,8 @@ class _AddLoanPageState extends State<AddLoanPage> {
                               _buildDueDateField(),
                               SizedBox(height: 10.h),
 
-                              // Wallet Field
-                              _buildWalletField(),
+                              // Transaction Nature & Wallet Section
+                              _buildTransactionNatureAndWalletSection(),
                               SizedBox(height: 10.h),
 
                               // Notes
@@ -806,13 +904,233 @@ class _AddLoanPageState extends State<AddLoanPage> {
     );
   }
 
-  Widget _buildWalletField() {
+  Widget _buildTransactionNatureAndWalletSection() {
     final l10n = context.l10n;
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (!isDebt) {
+      // Pinjamkan (Loan): Pasti mengeluarkan uang kas/saldo dari dompet
+      return _buildWalletDropdown();
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: isDark ? cs.surfaceContainerLow : const Color(0xFFF9FAFB),
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: isDark
+              ? cs.outline.withValues(alpha: 0.3)
+              : const Color(0xFFE5E7EB),
+        ),
+      ),
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header Label
+          Row(
+            children: [
+              Icon(
+                Icons.swap_horizontal_circle_outlined,
+                color: cs.onSurface.withValues(alpha: 0.5),
+                size: 16.sp,
+              ),
+              SizedBox(width: 8.w),
+              Text(
+                l10n.transactionNature,
+                style: TextStyle(
+                  fontSize: 11.sp,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurface.withValues(alpha: 0.6),
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 10.h),
+
+          // Segmented Tabs: Talangan / Non-Tunai vs Pinjaman Tunai
+          Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? cs.surfaceContainerHighest.withValues(alpha: 0.4)
+                  : const Color(0xFFEAECEF),
+              borderRadius: BorderRadius.circular(12.r),
+            ),
+            padding: EdgeInsets.all(3.w),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      _contactFocusNode.unfocus();
+                      _noteFocusNode.unfocus();
+                      FocusScope.of(context).unfocus();
+                      setState(() => _isCash = false);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: EdgeInsets.symmetric(vertical: 8.h),
+                      decoration: BoxDecoration(
+                        color: !_isCash
+                            ? (isDark ? cs.surfaceContainerHigh : Colors.white)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9.r),
+                        boxShadow: !_isCash
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : [],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.shopping_bag_outlined,
+                            size: 14.sp,
+                            color: !_isCash
+                                ? AppTheme.semanticRed
+                                : cs.onSurface.withValues(alpha: 0.5),
+                          ),
+                          SizedBox(width: 6.w),
+                          Text(
+                            l10n.nonCashTalangan,
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              fontWeight: !_isCash
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: !_isCash
+                                  ? (isDark ? Colors.white : const Color(0xFF1F2937))
+                                  : cs.onSurface.withValues(alpha: 0.55),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      _contactFocusNode.unfocus();
+                      _noteFocusNode.unfocus();
+                      FocusScope.of(context).unfocus();
+                      setState(() => _isCash = true);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: EdgeInsets.symmetric(vertical: 8.h),
+                      decoration: BoxDecoration(
+                        color: _isCash
+                            ? (isDark ? cs.surfaceContainerHigh : Colors.white)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9.r),
+                        boxShadow: _isCash
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : [],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.payments_outlined,
+                            size: 14.sp,
+                            color: _isCash
+                                ? AppTheme.primaryBlue
+                                : cs.onSurface.withValues(alpha: 0.5),
+                          ),
+                          SizedBox(width: 6.w),
+                          Text(
+                            l10n.cashLoan,
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              fontWeight: _isCash
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: _isCash
+                                  ? (isDark ? Colors.white : const Color(0xFF1F2937))
+                                  : cs.onSurface.withValues(alpha: 0.55),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 8.h),
+
+          // Helper Explanation Text
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4.w),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 13.sp,
+                  color: cs.onSurface.withValues(alpha: 0.4),
+                ),
+                SizedBox(width: 6.w),
+                Expanded(
+                  child: Text(
+                    !_isCash ? l10n.talanganDebtDesc : l10n.cashDebtDesc,
+                    style: TextStyle(
+                      fontSize: 11.sp,
+                      color: cs.onSurface.withValues(alpha: 0.55),
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Animated Wallet Selector (Visible only when _isCash is true)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: _isCash
+                ? Column(
+                    children: [
+                      SizedBox(height: 10.h),
+                      _buildWalletDropdown(),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWalletDropdown() {
+    final l10n = context.l10n;
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark
+            ? cs.surfaceContainerHighest.withValues(alpha: 0.3)
+            : Colors.white,
         borderRadius: BorderRadius.circular(12.r),
         border: Border.all(
           color: isDark
@@ -894,103 +1212,100 @@ class _AddLoanPageState extends State<AddLoanPage> {
             ),
           ),
 
-          // Divider when open
-          if (_isWalletDropdownOpen)
-            Container(
-              height: 1,
-              color: isDark
-                  ? cs.outline.withValues(alpha: 0.3)
-                  : const Color(0xFFE5E7EB),
-            ),
-
           // Expandable Wallet List
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
             curve: Curves.easeInOut,
-            height: _isWalletDropdownOpen
-                ? (_wallets.length * 52.0).clamp(0.0, 208.0)
-                : 0,
-            child: ClipRRect(
-              borderRadius: BorderRadius.only(
-                bottomLeft: Radius.circular(11.r),
-                bottomRight: Radius.circular(11.r),
-              ),
-              child: SingleChildScrollView(
-                physics: const NeverScrollableScrollPhysics(),
-                child: Column(
-                  children: _wallets.map((wallet) {
-                    final isSelected = _selectedWallet?.id == wallet.id;
-                    return InkWell(
-                      onTap: () {
-                        setState(() {
-                          _selectedWallet = wallet;
-                          _isWalletDropdownOpen = false;
-                        });
-                      },
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 14.w,
-                          vertical: 10.h,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? (isDark
-                                    ? Colors.white.withValues(alpha: 0.08)
-                                    : const Color(0xFFF3F4F6))
-                              : Colors.transparent,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 32.w,
-                              height: 32.w,
-                              decoration: BoxDecoration(
-                                color: Color(
-                                  wallet.iconColor,
-                                ).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8.r),
-                              ),
-                              alignment: Alignment.center,
-                              child: CategoryIcon(
-                                iconName: wallet.icon,
-                                color: Color(wallet.iconColor),
-                                size: 16.sp,
-                              ),
-                            ),
-                            SizedBox(width: 10.w),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    wallet.name,
-                                    style: TextStyle(
-                                      fontSize: 13.sp,
-                                      fontWeight: FontWeight.w600,
-                                      color: cs.onSurface,
-                                    ),
-                                  ),
-                                  SizedBox(height: 1.h),
-                                  Text(
-                                    '${l10n.isIndonesian ? 'Saldo' : 'Balance'}: Rp ${CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0))}',
-                                    style: TextStyle(
-                                      fontSize: 11.sp,
-                                      color: cs.onSurface.withValues(
-                                        alpha: 0.5,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+            alignment: Alignment.topCenter,
+            child: _isWalletDropdownOpen
+                ? Column(
+                    children: [
+                      // Divider when open
+                      Container(
+                        height: 1,
+                        color: isDark
+                            ? cs.outline.withValues(alpha: 0.3)
+                            : const Color(0xFFE5E7EB),
                       ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ),
+                      ..._wallets.map((wallet) {
+                        final isSelected = _selectedWallet?.id == wallet.id;
+                        return InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedWallet = wallet;
+                              _isWalletDropdownOpen = false;
+                            });
+                          },
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 14.w,
+                              vertical: 10.h,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? (isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : const Color(0xFFF3F4F6))
+                                  : Colors.transparent,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 32.w,
+                                  height: 32.w,
+                                  decoration: BoxDecoration(
+                                    color: Color(
+                                      wallet.iconColor,
+                                    ).withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8.r),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: CategoryIcon(
+                                    iconName: wallet.icon,
+                                    color: Color(wallet.iconColor),
+                                    size: 16.sp,
+                                  ),
+                                ),
+                                SizedBox(width: 10.w),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        wallet.name,
+                                        style: TextStyle(
+                                          fontSize: 13.sp,
+                                          fontWeight: FontWeight.w600,
+                                          color: cs.onSurface,
+                                        ),
+                                      ),
+                                      SizedBox(height: 1.h),
+                                      Text(
+                                        '${l10n.isIndonesian ? 'Saldo' : 'Balance'}: Rp ${CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0))}',
+                                        style: TextStyle(
+                                          fontSize: 11.sp,
+                                          color: cs.onSurface.withValues(
+                                            alpha: 0.5,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (isSelected)
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    color: AppTheme.semanticGreen,
+                                    size: 16.sp,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),

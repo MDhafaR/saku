@@ -1,13 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/injection.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/presentation/components/category_icon.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../data/local/database/app_database.dart';
+import '../components/period_date_navigator.dart';
 import '../components/search_and_merge_modal.dart';
+import '../components/time_period_selector.dart';
 import '../cubit/statistics_state.dart';
 import '../pages/description_transactions_page.dart';
+
+enum PeriodicAverageType {
+  daily,
+  weekly,
+  monthly,
+  yearly,
+}
 
 class DescriptionTransactionsInfoModal extends StatefulWidget {
   final String description;
@@ -30,7 +40,7 @@ class DescriptionTransactionsInfoModal extends StatefulWidget {
     required this.categoryColor,
     required this.categoryTotalAmount,
     required this.allCategoryTransactions,
-    required this.period,
+    this.period = 'Monthly',
     required this.targetDate,
     this.customRange,
   });
@@ -44,7 +54,7 @@ class DescriptionTransactionsInfoModal extends StatefulWidget {
     required Color categoryColor,
     required double categoryTotalAmount,
     required List<Transaction> allCategoryTransactions,
-    required String period,
+    String period = 'Monthly',
     required DateTime targetDate,
     AppDateTimeRange? customRange,
   }) {
@@ -76,15 +86,54 @@ class DescriptionTransactionsInfoModal extends StatefulWidget {
 class _DescriptionTransactionsInfoModalState
     extends State<DescriptionTransactionsInfoModal> {
   late Set<String> _activeKeywords;
+  late String _period;
+  late DateTime _targetDate;
+  AppDateTimeRange? _customRange;
+  late List<Transaction> _currentCategoryTransactions;
+  late double _currentCategoryTotalAmount;
+  bool _isLoading = false;
+  PeriodicAverageType _selectedAverageType = PeriodicAverageType.monthly;
 
   @override
   void initState() {
     super.initState();
+    final pLower = widget.period.trim().toLowerCase();
+    // Default to 'Monthly' as requested by the user, avoiding 'All' opening by default
+    if (pLower == 'all' || pLower.isEmpty) {
+      _period = 'Monthly';
+    } else {
+      switch (pLower) {
+        case 'daily':
+          _period = 'Daily';
+          break;
+        case 'yearly':
+          _period = 'Yearly';
+          break;
+        case 'custom':
+          _period = 'Custom';
+          break;
+        case 'monthly':
+        default:
+          _period = 'Monthly';
+          break;
+      }
+    }
+    _targetDate = widget.targetDate;
+    _customRange = widget.customRange;
+    _currentCategoryTransactions = widget.allCategoryTransactions;
+    _currentCategoryTotalAmount = widget.categoryTotalAmount;
+
     final initialDesc = widget.description.trim();
     if (initialDesc.isNotEmpty) {
       _activeKeywords = {initialDesc.toLowerCase()};
     } else {
-      _activeKeywords = {'transaksi'};
+      _activeKeywords = {widget.categoryName.toLowerCase().trim()};
+    }
+
+    if (pLower == 'all' || pLower != 'monthly') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadTransactions();
+      });
     }
   }
 
@@ -112,10 +161,19 @@ class _DescriptionTransactionsInfoModalState
   bool _matchesKeywords(Transaction tx, Set<String> keywords) {
     if (keywords.isEmpty) return true;
     final desc = tx.description.toLowerCase().trim();
+    final note = (tx.note ?? '').toLowerCase().trim();
+    final catName = widget.categoryName.toLowerCase().trim();
+    final effectiveDesc = desc.isNotEmpty ? desc : (note.isNotEmpty ? note : catName);
+
     for (final kw in keywords) {
       final cleanKw = kw.toLowerCase().trim();
-      if (cleanKw.isNotEmpty && desc.contains(cleanKw)) {
-        return true;
+      if (cleanKw.isNotEmpty) {
+        if (effectiveDesc.contains(cleanKw) || (note.isNotEmpty && note.contains(cleanKw))) {
+          return true;
+        }
+        if (cleanKw == catName && desc.isEmpty) {
+          return true;
+        }
       }
     }
     return false;
@@ -166,7 +224,7 @@ class _DescriptionTransactionsInfoModalState
       categoryName: widget.categoryName,
       categoryColor: widget.categoryColor,
       iconName: widget.iconName,
-      allCategoryTransactions: allCategoryTxs,
+      allCategoryTransactions: _currentCategoryTransactions,
       activeKeywords: _activeKeywords,
       onKeywordsMerged: (newKeywords) {
         setState(() {
@@ -176,6 +234,145 @@ class _DescriptionTransactionsInfoModalState
         });
       },
     );
+  }
+
+  DateTimeRange _computeRange(
+    String period,
+    DateTime anchor,
+    AppDateTimeRange? customRange,
+  ) {
+    DateTime start;
+    DateTime end;
+    switch (period.toLowerCase()) {
+      case 'daily':
+        start = DateTime(anchor.year, anchor.month, anchor.day);
+        end = DateTime(anchor.year, anchor.month, anchor.day, 23, 59, 59);
+        break;
+      case 'monthly':
+        start = DateTime(anchor.year, anchor.month, 1);
+        final daysInMonth = DateTime(anchor.year, anchor.month + 1, 0).day;
+        end = DateTime(anchor.year, anchor.month, daysInMonth, 23, 59, 59);
+        break;
+      case 'yearly':
+        start = DateTime(anchor.year, 1, 1);
+        end = DateTime(anchor.year, 12, 31, 23, 59, 59);
+        break;
+      case 'custom':
+        if (customRange != null) {
+          start = customRange.start;
+          end = DateTime(
+            customRange.end.year,
+            customRange.end.month,
+            customRange.end.day,
+            23,
+            59,
+            59,
+          );
+        } else {
+          start = DateTime(anchor.year, anchor.month, 1);
+          end = DateTime.now();
+        }
+        break;
+      case 'all':
+      default:
+        start = DateTime(2000);
+        end = DateTime.now();
+        break;
+    }
+    return DateTimeRange(start: start, end: end);
+  }
+
+  Future<void> _loadTransactions() async {
+    final range = _computeRange(
+      _period,
+      _targetDate,
+      _customRange,
+    );
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    final txs = await locator<AppDatabase>()
+        .transactionDao
+        .getTransactionsByCategory(
+          widget.categoryId,
+          range.start,
+          range.end,
+        );
+
+    if (!mounted) return;
+
+    final total = txs.fold<double>(0.0, (sum, t) => sum + t.amount);
+
+    setState(() {
+      _currentCategoryTransactions = txs;
+      _currentCategoryTotalAmount = total;
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _openCustomDateRangePicker() async {
+    final now = DateTime.now();
+    final result = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: now,
+      initialDateRange: _customRange != null
+          ? DateTimeRange(start: _customRange!.start, end: _customRange!.end)
+          : DateTimeRange(
+              start: now.subtract(const Duration(days: 30)),
+              end: now,
+            ),
+      initialEntryMode: DatePickerEntryMode.input,
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: ColorScheme.light(
+              primary: widget.categoryColor,
+              onPrimary: Colors.white,
+              surface: Colors.white,
+              onSurface: const Color(0xFF111111),
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+
+    if (result != null && mounted) {
+      setState(() {
+        _customRange = AppDateTimeRange(start: result.start, end: result.end);
+        _period = 'Custom';
+      });
+      _loadTransactions();
+    }
+  }
+
+  String _getAverageTypeLabel(PeriodicAverageType type, AppLocalizations l10n) {
+    switch (type) {
+      case PeriodicAverageType.daily:
+        return l10n.isIndonesian ? 'Harian' : 'Daily';
+      case PeriodicAverageType.weekly:
+        return l10n.isIndonesian ? 'Mingguan' : 'Weekly';
+      case PeriodicAverageType.monthly:
+        return l10n.isIndonesian ? 'Bulanan' : 'Monthly';
+      case PeriodicAverageType.yearly:
+        return l10n.isIndonesian ? 'Tahunan' : 'Yearly';
+    }
+  }
+
+  String _getAverageTypeSuffix(PeriodicAverageType type, AppLocalizations l10n) {
+    switch (type) {
+      case PeriodicAverageType.daily:
+        return l10n.isIndonesian ? '/ hari' : '/ day';
+      case PeriodicAverageType.weekly:
+        return l10n.isIndonesian ? '/ minggu' : '/ week';
+      case PeriodicAverageType.monthly:
+        return l10n.isIndonesian ? '/ bulan' : '/ month';
+      case PeriodicAverageType.yearly:
+        return l10n.isIndonesian ? '/ tahun' : '/ year';
+    }
   }
 
   @override
@@ -189,7 +386,7 @@ class _DescriptionTransactionsInfoModalState
     final borderColor =
         isDark ? cs.outlineVariant.withValues(alpha: 0.25) : const Color(0xFFE5E7EB);
 
-    final matchingTxs = widget.allCategoryTransactions.where((t) {
+    final matchingTxs = _currentCategoryTransactions.where((t) {
       return _matchesKeywords(t, _activeKeywords);
     }).toList();
 
@@ -197,9 +394,97 @@ class _DescriptionTransactionsInfoModalState
     final totalAmount =
         matchingTxs.fold<double>(0.0, (sum, t) => sum + t.amount);
     final avgAmount = count > 0 ? totalAmount / count : 0.0;
-    final percentageOfCategory = widget.categoryTotalAmount > 0
-        ? (totalAmount / widget.categoryTotalAmount) * 100
+    final percentageOfCategory = _currentCategoryTotalAmount > 0
+        ? (totalAmount / _currentCategoryTotalAmount) * 100
         : 0.0;
+
+    // Periodic Average computation
+    double periodicAvgAmount = 0.0;
+    String periodicAvgExplanation = '';
+
+    if (matchingTxs.isNotEmpty && totalAmount > 0) {
+      final range = _computeRange(_period, _targetDate, _customRange);
+      DateTime effStart = range.start;
+      DateTime effEnd = range.end;
+
+      if (_period.toLowerCase() == 'all') {
+        final sortedDates = List<Transaction>.from(matchingTxs)
+          ..sort((a, b) => a.transactionDate.compareTo(b.transactionDate));
+        effStart = sortedDates.first.transactionDate;
+        effEnd = DateTime.now().isAfter(sortedDates.last.transactionDate)
+            ? DateTime.now()
+            : sortedDates.last.transactionDate;
+      } else if (effEnd.isAfter(DateTime.now()) && _period.toLowerCase() != 'custom') {
+        effEnd = DateTime.now();
+      }
+
+      if (effEnd.isBefore(effStart)) {
+        effEnd = effStart;
+      }
+
+      final dayDiff = effEnd.difference(effStart).inDays + 1;
+      final totalDays = dayDiff > 0 ? dayDiff : 1;
+
+      switch (_selectedAverageType) {
+        case PeriodicAverageType.daily:
+          periodicAvgAmount = totalAmount / totalDays;
+          periodicAvgExplanation = l10n.isIndonesian
+              ? 'Dihitung dari total ${CurrencyFormatter.formatRupiah(totalAmount)} dalam rentang $totalDays hari aktif.'
+              : 'Calculated from total ${CurrencyFormatter.formatRupiah(totalAmount)} over $totalDays active days.';
+          break;
+
+        case PeriodicAverageType.weekly:
+          final totalWeeks = totalDays / 7.0;
+          final denomWeeks = totalWeeks >= 1.0 ? totalWeeks : 1.0;
+          periodicAvgAmount = totalAmount / denomWeeks;
+          final formattedWeeks = totalWeeks >= 1.0 ? totalWeeks.toStringAsFixed(1) : '1';
+          periodicAvgExplanation = l10n.isIndonesian
+              ? 'Dihitung dari total ${CurrencyFormatter.formatRupiah(totalAmount)} selama ~$formattedWeeks minggu.'
+              : 'Calculated from total ${CurrencyFormatter.formatRupiah(totalAmount)} over ~$formattedWeeks weeks.';
+          break;
+
+        case PeriodicAverageType.monthly:
+          if (_period.toLowerCase() == 'monthly') {
+            periodicAvgAmount = totalAmount;
+            periodicAvgExplanation = l10n.isIndonesian
+                ? 'Total pengeluaran kata kunci pada bulan ${DateFormat('MMMM yyyy', l10n.dateLocaleCode).format(_targetDate)}.'
+                : 'Total keyword spending for month ${DateFormat('MMMM yyyy', l10n.dateLocaleCode).format(_targetDate)}.';
+          } else {
+            final monthDiff = (effEnd.year - effStart.year) * 12 + (effEnd.month - effStart.month) + 1;
+            final denomMonths = monthDiff > 0 ? monthDiff.toDouble() : 1.0;
+            periodicAvgAmount = totalAmount / denomMonths;
+            periodicAvgExplanation = l10n.isIndonesian
+                ? 'Dihitung dari total ${CurrencyFormatter.formatRupiah(totalAmount)} terbagi dalam ${denomMonths.toInt()} bulan rentang waktu.'
+                : 'Calculated from total ${CurrencyFormatter.formatRupiah(totalAmount)} across ${denomMonths.toInt()} months span.';
+          }
+          break;
+
+        case PeriodicAverageType.yearly:
+          if (_period.toLowerCase() == 'yearly') {
+            periodicAvgAmount = totalAmount;
+            periodicAvgExplanation = l10n.isIndonesian
+                ? 'Total pengeluaran kata kunci pada tahun ${_targetDate.year}.'
+                : 'Total keyword spending for year ${_targetDate.year}.';
+          } else if (_period.toLowerCase() == 'monthly') {
+            periodicAvgAmount = totalAmount * 12.0;
+            periodicAvgExplanation = l10n.isIndonesian
+                ? 'Estimasi proyeksi tahunan berdasarkan pengeluaran bulan ini (x12).'
+                : 'Estimated annual projection based on this month (x12).';
+          } else {
+            final yearDiff = (effEnd.year - effStart.year) + 1;
+            final denomYears = yearDiff > 0 ? yearDiff.toDouble() : 1.0;
+            periodicAvgAmount = totalAmount / denomYears;
+            periodicAvgExplanation = l10n.isIndonesian
+                ? 'Dihitung dari total ${CurrencyFormatter.formatRupiah(totalAmount)} terbagi dalam ${denomYears.toInt()} tahun.'
+                : 'Calculated from total ${CurrencyFormatter.formatRupiah(totalAmount)} across ${denomYears.toInt()} years.';
+          }
+          break;
+      }
+    } else {
+      periodicAvgExplanation = l10n.isIndonesian
+          ? 'Tidak ada transaksi dengan kata kunci ini pada periode terpilih.'
+          : 'No transactions found matching these keywords in the selected period.';
+    }
 
     Transaction? maxTx;
     Transaction? minTx;
@@ -226,12 +511,13 @@ class _DescriptionTransactionsInfoModalState
     // Find candidate recommendation tokens from matching transactions
     final matchedTokens = <String>{};
     for (final tx in matchingTxs) {
-      matchedTokens.addAll(extractTokens(tx.description));
+      final desc = tx.description.isNotEmpty ? tx.description : (tx.note ?? widget.categoryName);
+      matchedTokens.addAll(extractTokens(desc));
     }
     final candidateTokens = matchedTokens.difference(_activeKeywords);
     final recommendations = <String, int>{};
     for (final candidate in candidateTokens) {
-      final otherCount = widget.allCategoryTransactions
+      final otherCount = _currentCategoryTransactions
           .where((t) =>
               !matchingTxs.contains(t) &&
               _matchesKeywords(t, {candidate}))
@@ -319,7 +605,7 @@ class _DescriptionTransactionsInfoModalState
                               ),
                               SizedBox(height: 2.h),
                               Text(
-                                '${widget.categoryName} • ${_getPeriodContextLabel(widget.period, widget.targetDate, widget.customRange, l10n)}',
+                                '${widget.categoryName} • ${_getPeriodContextLabel(_period, _targetDate, _customRange, l10n)}',
                                 style: TextStyle(
                                   fontSize: 11.sp,
                                   color: cs.onSurfaceVariant,
@@ -350,6 +636,63 @@ class _DescriptionTransactionsInfoModalState
                   controller: scrollController,
                   padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 24.h),
                   children: [
+                    // Time Period Selector
+                    TimePeriodSelector(
+                      selectedPeriod: _period,
+                      onPeriodChanged: (newPeriod) {
+                        if (newPeriod == 'Custom') {
+                          _openCustomDateRangePicker();
+                        } else {
+                          setState(() {
+                            _period = newPeriod;
+                          });
+                          _loadTransactions();
+                        }
+                      },
+                      onCustomDateSelected: (range) {
+                        setState(() {
+                          _customRange = AppDateTimeRange(
+                            start: range.start,
+                            end: range.end,
+                          );
+                          _period = 'Custom';
+                        });
+                        _loadTransactions();
+                      },
+                    ),
+                    SizedBox(height: 8.h),
+
+                    // Period Date Navigator (if not All)
+                    if (_period.toLowerCase() != 'all') ...[
+                      PeriodDateNavigator(
+                        period: _period,
+                        targetDate: _targetDate,
+                        customRange: _customRange,
+                        onDateChanged: (newDate) {
+                          setState(() {
+                            _targetDate = newDate;
+                          });
+                          _loadTransactions();
+                        },
+                        onCustomTap: _openCustomDateRangePicker,
+                      ),
+                      SizedBox(height: 10.h),
+                    ],
+
+                    if (_isLoading) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2.r),
+                        child: LinearProgressIndicator(
+                          backgroundColor:
+                              widget.categoryColor.withValues(alpha: 0.1),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                              widget.categoryColor),
+                          minHeight: 2.5.h,
+                        ),
+                      ),
+                      SizedBox(height: 8.h),
+                    ],
+
                     // Active Keywords Bar
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -597,6 +940,16 @@ class _DescriptionTransactionsInfoModalState
                           ? 'Berdasarkan $count transaksi yang memuat kata kunci terpilih'
                           : 'Based on $count transactions matching selected keywords',
                     ),
+                    SizedBox(height: 8.h),
+                    _buildPeriodicAverageCard(
+                      cs: cs,
+                      isDark: isDark,
+                      bgColor: cardBgColor,
+                      borderColor: borderColor,
+                      l10n: l10n,
+                      amount: periodicAvgAmount,
+                      explanation: periodicAvgExplanation,
+                    ),
                     SizedBox(height: 14.h),
 
                     // Section 2: Porsi & Detail Insight
@@ -675,8 +1028,8 @@ class _DescriptionTransactionsInfoModalState
                           SizedBox(height: 12.h),
                           Text(
                             l10n.isIndonesian
-                                ? 'Transaksi dengan kata kunci ini menyumbang ${percentageOfCategory.toStringAsFixed(1)}% dari total pengeluaran kategori ${widget.categoryName} (${CurrencyFormatter.formatRupiah(widget.categoryTotalAmount)}).'
-                                : 'Transactions with these keywords contribute ${percentageOfCategory.toStringAsFixed(1)}% of total expenses in category ${widget.categoryName} (${CurrencyFormatter.formatRupiah(widget.categoryTotalAmount)}).',
+                                ? 'Transaksi dengan kata kunci ini menyumbang ${percentageOfCategory.toStringAsFixed(1)}% dari total pengeluaran kategori ${widget.categoryName} (${CurrencyFormatter.formatRupiah(_currentCategoryTotalAmount)}).'
+                                : 'Transactions with these keywords contribute ${percentageOfCategory.toStringAsFixed(1)}% of total expenses in category ${widget.categoryName} (${CurrencyFormatter.formatRupiah(_currentCategoryTotalAmount)}).',
                             style: TextStyle(
                               fontSize: 11.sp,
                               color: cs.onSurfaceVariant,
@@ -810,9 +1163,9 @@ class _DescriptionTransactionsInfoModalState
                                       categoryName: widget.categoryName,
                                       iconName: widget.iconName,
                                       categoryColor: widget.categoryColor,
-                                      period: widget.period,
-                                      targetDate: widget.targetDate,
-                                      customRange: widget.customRange,
+                                      period: _period,
+                                      targetDate: _targetDate,
+                                      customRange: _customRange,
                                       initialTransactions: matchingTxs,
                                     ),
                                   ),
@@ -913,6 +1266,151 @@ class _DescriptionTransactionsInfoModalState
               style: TextStyle(
                 fontSize: 9.sp,
                 color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodicAverageCard({
+    required ColorScheme cs,
+    required bool isDark,
+    required Color bgColor,
+    required Color borderColor,
+    required AppLocalizations l10n,
+    required double amount,
+    required String explanation,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.timelapse_rounded,
+                    size: 15.sp,
+                    color: widget.categoryColor,
+                  ),
+                  SizedBox(width: 6.w),
+                  Text(
+                    l10n.isIndonesian ? 'Rata-rata Berkala' : 'Periodic Average',
+                    style: TextStyle(
+                      fontSize: 12.sp,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                _getPeriodContextLabel(_period, _targetDate, _customRange, l10n),
+                style: TextStyle(
+                  fontSize: 10.5.sp,
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 10.h),
+          // Frequency Selector Pills
+          Container(
+            padding: EdgeInsets.all(3.w),
+            decoration: BoxDecoration(
+              color: isDark ? cs.surfaceContainerHighest : const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(12.r),
+            ),
+            child: Row(
+              children: PeriodicAverageType.values.map((type) {
+                final isSelected = _selectedAverageType == type;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _selectedAverageType = type;
+                      });
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: EdgeInsets.symmetric(vertical: 6.h),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? (isDark ? cs.surface : Colors.white)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9.r),
+                        boxShadow: isSelected
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Text(
+                        _getAverageTypeLabel(type, l10n),
+                        style: TextStyle(
+                          fontSize: 10.5.sp,
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected
+                              ? (isDark ? cs.onSurface : const Color(0xFF0F172A))
+                              : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          SizedBox(height: 12.h),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                CurrencyFormatter.formatRupiah(amount),
+                style: TextStyle(
+                  fontSize: 17.sp,
+                  fontWeight: FontWeight.w800,
+                  color: cs.onSurface,
+                  letterSpacing: -0.5,
+                ),
+              ),
+              SizedBox(width: 4.w),
+              Text(
+                _getAverageTypeSuffix(_selectedAverageType, l10n),
+                style: TextStyle(
+                  fontSize: 11.5.sp,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          if (explanation.isNotEmpty) ...[
+            SizedBox(height: 3.h),
+            Text(
+              explanation,
+              style: TextStyle(
+                fontSize: 10.5.sp,
+                color: cs.onSurfaceVariant,
+                height: 1.3,
               ),
             ),
           ],

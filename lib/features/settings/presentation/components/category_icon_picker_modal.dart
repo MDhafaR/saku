@@ -149,6 +149,11 @@ class _CategoryIconPickerModalState extends State<CategoryIconPickerModal> {
                         )
                       : null,
                   border: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(vertical: 12.h),
                 ),
               ),

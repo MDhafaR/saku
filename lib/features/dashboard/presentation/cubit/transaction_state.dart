@@ -18,11 +18,20 @@ class TransactionLoading extends TransactionState {
 class TransactionLoaded extends TransactionState {
   final List<Transaction> transactions;
   final List<Transfer> transfers;
+  final List<Debt> debts;
+  final List<DebtPayment> debtPayments;
+  final Map<int, Person> persons;
 
-  const TransactionLoaded(this.transactions, [this.transfers = const []]);
+  const TransactionLoaded(
+    this.transactions, [
+    this.transfers = const [],
+    this.debts = const [],
+    this.debtPayments = const [],
+    this.persons = const {},
+  ]);
 
   @override
-  List<Object?> get props => [transactions, transfers];
+  List<Object?> get props => [transactions, transfers, debts, debtPayments, persons];
 }
 
 class TransactionError extends TransactionState {

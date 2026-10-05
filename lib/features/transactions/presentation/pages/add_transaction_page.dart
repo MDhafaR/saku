@@ -6,9 +6,11 @@ import 'package:intl/intl.dart';
 import '../../../../core/injection.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/presentation/components/category_icon.dart';
+import '../../../../core/presentation/components/editable_amount_field.dart';
 import '../../../../core/presentation/components/saku_toast.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_input_helper.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../../../dashboard/presentation/cubit/transaction_cubit.dart';
 import '../components/custom_numpad.dart';
@@ -34,7 +36,8 @@ class AddTransactionPage extends StatefulWidget {
 
 class _AddTransactionPageState extends State<AddTransactionPage> {
   bool isExpense = true;
-  String amount = '0';
+  final TextEditingController _amountController =
+      TextEditingController(text: '0');
   String note = '';
   bool _isNumpadVisible = false;
   bool _showValidationErrors = false;
@@ -57,7 +60,8 @@ class _AddTransactionPageState extends State<AddTransactionPage> {
     if (isEditMode) {
       final tx = widget.existingTransaction!;
       isExpense = tx.type == 'expense';
-      amount = tx.amount.toStringAsFixed(0);
+      _amountController.text =
+          CurrencyFormatter.format(tx.amount.toStringAsFixed(0));
       note = tx.note ?? tx.description;
       _noteController.text = note;
       selectedDate = tx.transactionDate;
@@ -92,31 +96,41 @@ class _AddTransactionPageState extends State<AddTransactionPage> {
   @override
   void dispose() {
     SakuToast.dismiss();
+    _amountController.dispose();
     _noteFocusNode.dispose();
     _noteController.dispose();
     super.dispose();
   }
 
+  String get amount =>
+      CurrencyInputHelper.extractRawDigits(_amountController.text);
+
   void _onKeyPressed(String value) {
     SakuToast.dismiss();
+    final res = CurrencyInputHelper.insertKey(
+      currentText: _amountController.text,
+      selection: _amountController.selection,
+      key: value,
+    );
     setState(() {
-      if (amount == '0') {
-        amount = value;
-      } else {
-        amount += value;
-      }
+      _amountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
   void _onDelete() {
     SakuToast.dismiss();
+    final res = CurrencyInputHelper.deleteKey(
+      currentText: _amountController.text,
+      selection: _amountController.selection,
+    );
     setState(() {
-      if (amount.isNotEmpty) {
-        amount = amount.substring(0, amount.length - 1);
-        if (amount.isEmpty) {
-          amount = '0';
-        }
-      }
+      _amountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
@@ -450,21 +464,21 @@ class _AddTransactionPageState extends State<AddTransactionPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         // Amount Section - Interactive with Numpad Toggle
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            _noteFocusNode.unfocus();
-                            FocusScope.of(context).unfocus();
-                            setState(() {
-                              _isNumpadVisible = !_isNumpadVisible;
-                            });
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 14.h),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Row(
+                        Padding(
+                          padding: EdgeInsets.symmetric(vertical: 14.h),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  _noteFocusNode.unfocus();
+                                  FocusScope.of(context).unfocus();
+                                  setState(() {
+                                    _isNumpadVisible = !_isNumpadVisible;
+                                  });
+                                },
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Text(
@@ -485,59 +499,88 @@ class _AddTransactionPageState extends State<AddTransactionPage> {
                                     ),
                                   ],
                                 ),
-                                SizedBox(height: 6.h),
-                                 AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 14.w,
-                                    vertical: 4.h,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (_showValidationErrors &&
-                                            (amount == '0' ||
-                                                double.tryParse(amount) == null))
-                                        ? AppTheme.semanticRed
-                                            .withValues(alpha: 0.08)
-                                        : (_isNumpadVisible
-                                            ? feedbackColor
+                              ),
+                              SizedBox(height: 6.h),
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  _noteFocusNode.unfocus();
+                                  FocusScope.of(context).unfocus();
+                                  if (!_isNumpadVisible) {
+                                    setState(() => _isNumpadVisible = true);
+                                  }
+                                },
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Center(
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 200),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 14.w,
+                                        vertical: 4.h,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: (_showValidationErrors &&
+                                                (amount == '0' ||
+                                                    double.tryParse(amount) == null))
+                                            ? AppTheme.semanticRed
                                                 .withValues(alpha: 0.08)
-                                            : Colors.transparent),
-                                    borderRadius: BorderRadius.circular(12.r),
-                                    border: Border.all(
-                                      color: (_showValidationErrors &&
-                                              (amount == '0' ||
-                                                  double.tryParse(amount) == null))
-                                          ? AppTheme.semanticRed
-                                          : (_isNumpadVisible
-                                              ? feedbackColor
-                                                  .withValues(alpha: 0.3)
-                                              : Colors.transparent),
-                                      width: (_showValidationErrors &&
-                                              (amount == '0' ||
-                                                  double.tryParse(amount) == null))
-                                          ? 1.4
-                                          : 1,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    'Rp ${CurrencyFormatter.format(amount)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .displayMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 28.sp,
+                                            : (_isNumpadVisible
+                                                ? feedbackColor
+                                                    .withValues(alpha: 0.08)
+                                                : Colors.transparent),
+                                        borderRadius: BorderRadius.circular(12.r),
+                                        border: Border.all(
                                           color: (_showValidationErrors &&
                                                   (amount == '0' ||
-                                                      double.tryParse(amount) ==
-                                                          null))
+                                                      double.tryParse(amount) == null))
                                               ? AppTheme.semanticRed
-                                              : feedbackColor,
+                                              : (_isNumpadVisible
+                                                  ? feedbackColor
+                                                      .withValues(alpha: 0.3)
+                                                  : Colors.transparent),
+                                          width: (_showValidationErrors &&
+                                                  (amount == '0' ||
+                                                      double.tryParse(amount) == null))
+                                              ? 1.4
+                                              : 1,
                                         ),
+                                      ),
+                                      child: EditableAmountField(
+                                        controller: _amountController,
+                                        fontSize: 28.sp,
+                                        prefixFontSize: 20.sp,
+                                        color: (_showValidationErrors &&
+                                                (amount == '0' ||
+                                                    double.tryParse(amount) == null))
+                                            ? AppTheme.semanticRed
+                                            : feedbackColor,
+                                        prefixColor: (_showValidationErrors &&
+                                                (amount == '0' ||
+                                                    double.tryParse(amount) == null))
+                                            ? AppTheme.semanticRed.withValues(alpha: 0.7)
+                                            : feedbackColor.withValues(alpha: 0.7),
+                                        onTap: () {
+                                          _noteFocusNode.unfocus();
+                                          FocusScope.of(context).unfocus();
+                                          if (!_isNumpadVisible) {
+                                            setState(() => _isNumpadVisible = true);
+                                          }
+                                        },
+                                        onClear: () {
+                                          setState(() {
+                                            _amountController.value = const TextEditingValue(
+                                              text: '0',
+                                              selection: TextSelection.collapsed(offset: 1),
+                                            );
+                                          });
+                                        },
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
 

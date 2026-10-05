@@ -6,11 +6,18 @@ import '../../../../core/presentation/components/category_icon.dart';
 import '../../../../core/presentation/components/saku_card.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../data/local/database/app_database.dart';
+import '../../../../core/injection.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../debts/presentation/pages/debt_detail_page.dart';
+import '../../../statistics/presentation/components/description_transactions_info_modal.dart';
 import '../../../transactions/presentation/pages/add_transaction_page.dart';
 
 class TransactionItem extends StatelessWidget {
   final Transaction? transaction;
   final Transfer? transfer;
+  final Debt? debt;
+  final DebtPayment? debtPayment;
+  final Person? person;
   final Category? category;
   final Wallet? wallet;
   final Wallet? toWallet;
@@ -25,6 +32,9 @@ class TransactionItem extends StatelessWidget {
     super.key,
     this.transaction,
     this.transfer,
+    this.debt,
+    this.debtPayment,
+    this.person,
     this.category,
     this.wallet,
     this.toWallet,
@@ -34,10 +44,15 @@ class TransactionItem extends StatelessWidget {
     this.isSelected = false,
     this.onToggleSelect,
     this.onLongPressSelect,
-  }) : assert(transaction != null || transfer != null);
+  }) : assert(transaction != null || transfer != null || debt != null || debtPayment != null);
 
   bool get isTransfer => transfer != null;
-  bool get isIncome => transaction?.type == 'income';
+  bool get isDebt => debt != null && debtPayment == null;
+  bool get isDebtPayment => debtPayment != null;
+  bool get isIncome =>
+      transaction?.type == 'income' ||
+      (isDebtPayment && debt?.type == 'loan') ||
+      (isDebt && debt?.type == 'debt' && debt?.walletId != null);
 
   String get _formattedAmount {
     if (isTransfer) {
@@ -46,16 +61,66 @@ class TransactionItem extends StatelessWidget {
       );
       return 'Rp $formatted';
     }
+    if (isDebt) {
+      final formatted = CurrencyFormatter.format(
+        debt!.totalAmount.toStringAsFixed(0),
+      );
+      if (debt!.walletId != null) {
+        return debt!.type == 'debt' ? '+Rp $formatted' : '-Rp $formatted';
+      }
+      return 'Rp $formatted';
+    }
+    if (isDebtPayment) {
+      final formatted = CurrencyFormatter.format(
+        debtPayment!.amount.toStringAsFixed(0),
+      );
+      return (debt?.type == 'loan') ? '+Rp $formatted' : '-Rp $formatted';
+    }
     final formatted = CurrencyFormatter.format(
       transaction!.amount.toStringAsFixed(0),
     );
     return isIncome ? '+Rp $formatted' : '-Rp $formatted';
   }
 
-  String get _iconName => isTransfer ? 'swap_horiz' : (category?.icon ?? 'category');
+  Color get _amountColor {
+    if (isTransfer) return const Color(0xFF2563EB);
+    if (isDebt) {
+      if (debt!.walletId == null) {
+        return const Color(0xFFE11D48);
+      }
+      return debt!.type == 'debt'
+          ? const Color(0xFF2E7D32)
+          : const Color(0xFFD32F2F);
+    }
+    if (isDebtPayment) {
+      return (debt?.type == 'loan')
+          ? const Color(0xFF2E7D32)
+          : const Color(0xFFD32F2F);
+    }
+    return isIncome ? const Color(0xFF2E7D32) : const Color(0xFFD32F2F);
+  }
+
+  String get _iconName {
+    if (isTransfer) return 'swap_horiz';
+    if (isDebt) {
+      if (debt!.type == 'debt') {
+        return debt!.walletId == null ? 'credit_card' : 'arrow_downward';
+      }
+      return 'arrow_upward';
+    }
+    if (isDebtPayment) return 'check_circle';
+    return category?.icon ?? 'category';
+  }
 
   Color get _iconColor {
     if (isTransfer) return const Color(0xFF3B82F6);
+    if (isDebt) {
+      if (debt!.type == 'debt') {
+        return debt!.walletId == null ? const Color(0xFFE11D48) : const Color(0xFFF59E0B);
+      }
+      return const Color(0xFF8B5CF6);
+    }
+    if (isDebtPayment) return const Color(0xFF10B981);
     return Color(category?.iconColor ?? 0xFF2196F3);
   }
 
@@ -63,7 +128,12 @@ class TransactionItem extends StatelessWidget {
     return _iconColor.withValues(alpha: 0.15);
   }
 
-  DateTime get _itemDate => isTransfer ? transfer!.transferDate : transaction!.transactionDate;
+  DateTime get _itemDate {
+    if (isTransfer) return transfer!.transferDate;
+    if (isDebtPayment) return debtPayment!.paymentDate;
+    if (isDebt) return debt!.createdAt;
+    return transaction!.transactionDate;
+  }
 
   String _formatDateTime(BuildContext context) {
     final l10n = context.l10n;
@@ -99,6 +169,20 @@ class TransactionItem extends StatelessWidget {
       }
       return null;
     }
+    if (isDebt) {
+      if (debt!.description.trim().isNotEmpty) {
+        return debt!.description.trim();
+      }
+      return debt!.type == 'debt'
+          ? (debt!.walletId == null ? 'Talangan / Pay Later' : 'Pinjaman Masuk')
+          : 'Pinjaman Diberikan';
+    }
+    if (isDebtPayment) {
+      if (debtPayment!.note != null && debtPayment!.note!.trim().isNotEmpty) {
+        return debtPayment!.note!.trim();
+      }
+      return debt?.type == 'loan' ? 'Terima Pembayaran Piutang' : 'Bayar Cicilan / Pelunasan Hutang';
+    }
     if (transaction!.description.trim().isNotEmpty) {
       return transaction!.description.trim();
     }
@@ -110,7 +194,40 @@ class TransactionItem extends StatelessWidget {
 
   String get _titleText {
     if (isTransfer) return 'Transfer';
+    if (isDebt) {
+      return person?.name ?? (debt!.type == 'debt' ? 'Hutang' : 'Piutang');
+    }
+    if (isDebtPayment) {
+      final name = person?.name ?? 'Kontak';
+      return debt?.type == 'loan' ? 'Terima Piutang: $name' : 'Bayar Hutang: $name';
+    }
     return category?.name ?? 'Uncategorized';
+  }
+
+  String? get _typeBadgeText {
+    if (isDebt) {
+      if (debt!.type == 'debt') {
+        return debt!.walletId == null ? 'Pay Later' : 'Hutang';
+      }
+      return 'Piutang';
+    }
+    if (isDebtPayment) {
+      return debt?.type == 'loan' ? 'Pelunasan Piutang' : 'Bayar Hutang';
+    }
+    return null;
+  }
+
+  Color? get _typeBadgeColor {
+    if (isDebt) {
+      if (debt!.type == 'debt') {
+        return debt!.walletId == null ? const Color(0xFFE11D48) : const Color(0xFFF59E0B);
+      }
+      return const Color(0xFF8B5CF6);
+    }
+    if (isDebtPayment) {
+      return const Color(0xFF10B981);
+    }
+    return null;
   }
 
   String get _walletText {
@@ -118,6 +235,15 @@ class TransactionItem extends StatelessWidget {
       final fromName = wallet?.name ?? 'Dompet';
       final toName = toWallet?.name ?? 'Dompet';
       return '$fromName → $toName';
+    }
+    if (isDebt) {
+      if (debt!.walletId == null) {
+        return 'Non-Tunai (Pay Later)';
+      }
+      return wallet?.name ?? 'Dompet';
+    }
+    if (isDebtPayment) {
+      return wallet?.name ?? 'Dompet';
     }
     return wallet?.name ?? 'Unknown Wallet';
   }
@@ -143,7 +269,10 @@ class TransactionItem extends StatelessWidget {
             context: context,
             isScrollControlled: true,
             backgroundColor: Colors.transparent,
-            builder: (context) => _buildBottomSheet(context),
+            builder: (sheetContext) => _buildBottomSheet(
+              sheetContext,
+              parentContext: context,
+            ),
           );
         }
       },
@@ -184,16 +313,40 @@ class TransactionItem extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _titleText,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    fontWeight: FontWeight.w700,
-                    color: Theme.of(context).colorScheme.onSurface,
-                    letterSpacing: -0.3,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _titleText,
+                        style: TextStyle(
+                          fontSize: 13.sp,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                          letterSpacing: -0.3,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (_typeBadgeText != null) ...[
+                      SizedBox(width: 6.w),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 1.5.h),
+                        decoration: BoxDecoration(
+                          color: _typeBadgeColor!.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6.r),
+                        ),
+                        child: Text(
+                          _typeBadgeText!,
+                          style: TextStyle(
+                            fontSize: 9.sp,
+                            fontWeight: FontWeight.w700,
+                            color: _typeBadgeColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 if (_noteText != null) ...[
                   SizedBox(height: 2.h),
@@ -227,11 +380,7 @@ class TransactionItem extends StatelessWidget {
             style: TextStyle(
               fontSize: 13.sp,
               fontWeight: FontWeight.w800,
-              color: isTransfer
-                  ? const Color(0xFF2563EB)
-                  : isIncome
-                      ? const Color(0xFF2E7D32)
-                      : const Color(0xFFD32F2F),
+              color: _amountColor,
               letterSpacing: -0.3,
             ),
           ),
@@ -265,9 +414,18 @@ class TransactionItem extends StatelessWidget {
     );
   }
 
-  Widget _buildBottomSheet(BuildContext context) {
+  Widget _buildBottomSheet(
+    BuildContext context, {
+    required BuildContext parentContext,
+  }) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasNoteOrDesc = (!isTransfer && transaction != null && (transaction!.description.isNotEmpty || (transaction!.note?.isNotEmpty ?? false))) ||
+        (isTransfer && transfer != null && transfer!.description.isNotEmpty) ||
+        (isDebt && debt != null && debt!.description.isNotEmpty) ||
+        (isDebtPayment && debtPayment != null && (debtPayment!.note?.isNotEmpty ?? false));
+    final isCategoryTx = !isTransfer && transaction != null && category != null;
+
     return Container(
       decoration: BoxDecoration(
         color: cs.surface,
@@ -433,27 +591,80 @@ class TransactionItem extends StatelessWidget {
               ),
             ),
 
-          // Description Box (if has note or description)
-          if ((!isTransfer && (transaction!.description.isNotEmpty || (transaction!.note?.isNotEmpty ?? false))) ||
-              (isTransfer && transfer!.description.isNotEmpty))
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.all(14.w),
-              margin: EdgeInsets.only(bottom: 12.h),
-              decoration: BoxDecoration(
-                color: isDark ? cs.surfaceContainerLow : const Color(0xFFFAFAFA),
-                borderRadius: BorderRadius.circular(16.r),
-                border: Border.all(
-                  color: isDark ? cs.outline.withValues(alpha: 0.3) : const Color(0xFFF0F0F0),
+          // Description Box (if has note or description, OR if standard category transaction)
+          if (hasNoteOrDesc || isCategoryTx)
+            GestureDetector(
+              onTap: isCategoryTx
+                  ? () {
+                      Navigator.pop(context);
+                      _openTransactionDescriptionDetail(parentContext);
+                    }
+                  : null,
+              child: Container(
+                width: double.infinity,
+                padding: EdgeInsets.all(14.w),
+                margin: EdgeInsets.only(bottom: 12.h),
+                decoration: BoxDecoration(
+                  color: isDark ? cs.surfaceContainerLow : const Color(0xFFFAFAFA),
+                  borderRadius: BorderRadius.circular(16.r),
+                  border: Border.all(
+                    color: isDark ? cs.outline.withValues(alpha: 0.3) : const Color(0xFFF0F0F0),
+                  ),
                 ),
-              ),
-              child: Text(
-                isTransfer ? transfer!.description : (transaction!.note ?? transaction!.description),
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  color: cs.onSurface.withValues(alpha: 0.8),
-                  height: 1.5,
-                  fontWeight: FontWeight.w400,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isTransfer
+                            ? (transfer?.description ?? '')
+                            : isDebt
+                                ? (debt?.description ?? '')
+                                : isDebtPayment
+                                    ? (debtPayment?.note ?? debt?.description ?? '')
+                                    : (transaction?.description.trim().isNotEmpty ?? false)
+                                        ? transaction!.description.trim()
+                                        : (transaction?.note?.trim().isNotEmpty ?? false)
+                                            ? transaction!.note!.trim()
+                                            : (category?.name ?? ''),
+                        style: TextStyle(
+                          fontSize: 13.sp,
+                          color: cs.onSurface.withValues(alpha: 0.8),
+                          height: 1.5,
+                          fontWeight: (transaction?.description.trim().isEmpty ?? true) &&
+                                  (transaction?.note?.trim().isEmpty ?? true) &&
+                                  category != null
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                    if (isCategoryTx) ...[
+                      SizedBox(width: 8.w),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue.withValues(alpha: isDark ? 0.2 : 0.08),
+                          borderRadius: BorderRadius.circular(8.r),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.insights_rounded,
+                              size: 13.sp,
+                              color: isDark ? const Color(0xFF60A5FA) : AppTheme.primaryBlue,
+                            ),
+                            SizedBox(width: 3.w),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 14.sp,
+                              color: isDark ? const Color(0xFF60A5FA) : AppTheme.primaryBlue,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -461,7 +672,43 @@ class TransactionItem extends StatelessWidget {
           // Action Buttons
           Row(
             children: [
-              if (!isTransfer && transaction != null) ...[
+              if ((isDebt && debt != null) || (isDebtPayment && debt != null)) ...[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => DebtDetailPage(
+                            debt: debt!,
+                            personName: person?.name ?? 'Kontak',
+                            phone: person?.phone,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: Icon(Icons.info_outline_rounded, size: 16.sp, color: Colors.white),
+                    label: Text(
+                      context.l10n.isIndonesian ? 'Detail Hutang' : 'Debt Details',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.sp,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      elevation: 0,
+                      padding: EdgeInsets.symmetric(vertical: 14.h),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14.r),
+                      ),
+                    ),
+                  ),
+                ),
+                if (isDebt) SizedBox(width: 12.w),
+              ] else if (!isTransfer && transaction != null) ...[
                 Expanded(
                   child: TextButton(
                     onPressed: () {
@@ -501,31 +748,32 @@ class TransactionItem extends StatelessWidget {
                 ),
                 SizedBox(width: 12.w),
               ],
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    // Show delete confirmation
-                    _showDeleteConfirmation(context);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF111111),
-                    elevation: 0,
-                    padding: EdgeInsets.symmetric(vertical: 14.h),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14.r),
+              if (!isDebtPayment)
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      // Show delete confirmation
+                      _showDeleteConfirmation(context);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF111111),
+                      elevation: 0,
+                      padding: EdgeInsets.symmetric(vertical: 14.h),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14.r),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    context.l10n.delete,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13.sp,
+                    child: Text(
+                      context.l10n.delete,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.sp,
+                      ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
           SizedBox(height: 8.h),
@@ -534,14 +782,61 @@ class TransactionItem extends StatelessWidget {
     );
   }
 
+  Future<void> _openTransactionDescriptionDetail(BuildContext context) async {
+    if (transaction == null || category == null) return;
+    final tx = transaction!;
+    final cat = category!;
+    final txDate = tx.transactionDate;
+
+    final startOfMonth = DateTime(txDate.year, txDate.month, 1);
+    final endOfMonth = DateTime(txDate.year, txDate.month + 1, 0, 23, 59, 59);
+
+    final allCategoryTxs = await locator<AppDatabase>()
+        .transactionDao
+        .getTransactionsByCategory(cat.id, startOfMonth, endOfMonth);
+
+    if (!context.mounted) return;
+
+    final categoryTxs = allCategoryTxs.isNotEmpty ? allCategoryTxs : [tx];
+    final totalAmount = categoryTxs.fold<double>(
+      0.0,
+      (sum, t) => sum + t.amount,
+    );
+
+    final targetDesc = tx.description.trim().isNotEmpty
+        ? tx.description.trim()
+        : ((tx.note != null && tx.note!.trim().isNotEmpty)
+            ? tx.note!.trim()
+            : cat.name);
+
+    DescriptionTransactionsInfoModal.show(
+      context,
+      description: targetDesc,
+      categoryId: cat.id,
+      categoryName: cat.name,
+      iconName: cat.icon,
+      categoryColor: Color(cat.iconColor),
+      categoryTotalAmount: totalAmount,
+      allCategoryTransactions: categoryTxs,
+      period: 'Monthly',
+      targetDate: txDate,
+    );
+  }
+
   void _showDeleteConfirmation(BuildContext context) {
     final l10n = context.l10n;
     final title = isTransfer
         ? (l10n.isIndonesian ? 'Hapus Transfer' : 'Delete Transfer')
-        : (l10n.isIndonesian ? 'Hapus Transaksi' : 'Delete Transaction');
+        : isDebt
+            ? (l10n.isIndonesian ? 'Hapus Data Hutang' : 'Delete Debt')
+            : (l10n.isIndonesian ? 'Hapus Transaksi' : 'Delete Transaction');
     final content = isTransfer
         ? l10n.deleteTransferConfirm
-        : l10n.deleteTransactionConfirm;
+        : isDebt
+            ? (l10n.isIndonesian
+                ? 'Apakah Anda yakin ingin menghapus data hutang ini? Saldo dompet yang terhubung akan dikembalikan secara otomatis.'
+                : 'Are you sure you want to delete this debt? Linked wallet balances will be reverted.')
+            : l10n.deleteTransactionConfirm;
 
     showDialog(
       context: context,

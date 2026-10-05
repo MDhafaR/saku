@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
+import 'package:saku/features/dashboard/presentation/components/transaction_item.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 import '../../../../core/injection.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -31,9 +32,13 @@ class _DashboardPageState extends State<DashboardPage> {
   late final TransactionCubit _cubit;
   bool _isLoading = true;
   String _searchQuery = '';
+  bool _searchScopeAllTime = true;
   DashboardFilterResult _activeFilter = const DashboardFilterResult();
   List<TransactionWithDetails> _allItems = const [];
   final Set<String> _selectedItemKeys = {};
+  Timer? _searchDebounceTimer;
+  TransactionState? _lastLoadedState;
+  List<TransactionWithDetails> _cachedAllItems = [];
 
   // Cache for categories and wallets
   Map<int, Category> _categoriesCache = {};
@@ -122,8 +127,24 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _onSearchChanged(String query) {
-    setState(() {
-      _searchQuery = query.trim().toLowerCase();
+    final cleaned = query.trim().toLowerCase();
+    if (cleaned.isEmpty) {
+      _searchDebounceTimer?.cancel();
+      if (_searchQuery.isNotEmpty) {
+        setState(() {
+          _searchQuery = '';
+        });
+      }
+      return;
+    }
+
+    _searchDebounceTimer?.cancel();
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 50), () {
+      if (mounted && _searchQuery != cleaned) {
+        setState(() {
+          _searchQuery = cleaned;
+        });
+      }
     });
   }
 
@@ -165,6 +186,10 @@ class _DashboardPageState extends State<DashboardPage> {
     await _cubit.deleteTransfer(id);
   }
 
+  void _deleteDebt(int id) async {
+    await _cubit.deleteDebt(id);
+  }
+
   bool _isSameMonth(DateTime date1, DateTime date2) {
     return date1.year == date2.year && date1.month == date2.month;
   }
@@ -180,7 +205,12 @@ class _DashboardPageState extends State<DashboardPage> {
     ).subtract(const Duration(days: 29));
 
     final filteredByDate = allItems.where((item) {
+      if (_searchQuery.isNotEmpty && _searchScopeAllTime) {
+        return true;
+      }
       switch (_activeFilter.dateRange) {
+        case DashboardDateRange.allTime:
+          return true;
         case DashboardDateRange.last30Days:
           return !item.date.isBefore(minimumDate);
         case DashboardDateRange.customRange:
@@ -211,9 +241,16 @@ class _DashboardPageState extends State<DashboardPage> {
 
     return filteredByDate.where((item) {
       if (_activeFilter.transactionTypes.isNotEmpty &&
-          _activeFilter.transactionTypes.length < 3 &&
-          !_activeFilter.transactionTypes.contains(item.type)) {
-        return false;
+          _activeFilter.transactionTypes.length < 3) {
+        final itemType = item.type;
+        final matches = _activeFilter.transactionTypes.contains(itemType) ||
+            (_activeFilter.transactionTypes.contains('expense') &&
+                ((item.isDebt && item.debt?.walletId != null && itemType == 'debt') ||
+                    (item.isDebtPayment && item.debt?.type == 'debt'))) ||
+            (_activeFilter.transactionTypes.contains('income') &&
+                ((item.isDebt && item.debt?.walletId != null && itemType == 'loan') ||
+                    (item.isDebtPayment && item.debt?.type == 'loan')));
+        if (!matches) return false;
       }
       if (_activeFilter.walletIds.isNotEmpty) {
         if (item.isTransfer) {
@@ -224,6 +261,16 @@ class _DashboardPageState extends State<DashboardPage> {
           final matchesTo =
               toId != null && _activeFilter.walletIds.contains(toId);
           if (!matchesFrom && !matchesTo) return false;
+        } else if (item.isDebt) {
+          final wId = item.debt?.walletId;
+          if (wId == null || !_activeFilter.walletIds.contains(wId)) {
+            return false;
+          }
+        } else if (item.isDebtPayment) {
+          final wId = item.debtPayment?.walletId;
+          if (wId == null || !_activeFilter.walletIds.contains(wId)) {
+            return false;
+          }
         } else {
           final wId = item.transaction?.walletId;
           if (wId == null || !_activeFilter.walletIds.contains(wId)) {
@@ -232,7 +279,7 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
       if (_activeFilter.categoryIds.isNotEmpty) {
-        if (item.isTransfer) return false;
+        if (item.isTransfer || item.isDebt || item.isDebtPayment) return false;
         final cId = item.transaction?.categoryId;
         if (cId == null || !_activeFilter.categoryIds.contains(cId)) {
           return false;
@@ -249,38 +296,7 @@ class _DashboardPageState extends State<DashboardPage> {
       }
 
       if (_searchQuery.isEmpty) return true;
-
-      if (item.isTransfer) {
-        final transfer = item.transfer!;
-        final fromWalletName =
-            _walletsCache[transfer.fromWalletId]?.name.toLowerCase() ?? '';
-        final toWalletName =
-            _walletsCache[transfer.toWalletId]?.name.toLowerCase() ?? '';
-        final desc = transfer.description.toLowerCase();
-        final amountText = transfer.amount.toStringAsFixed(0);
-
-        return 'transfer'.contains(_searchQuery) ||
-            'pindah'.contains(_searchQuery) ||
-            fromWalletName.contains(_searchQuery) ||
-            toWalletName.contains(_searchQuery) ||
-            desc.contains(_searchQuery) ||
-            amountText.contains(_searchQuery);
-      } else {
-        final transaction = item.transaction!;
-        final categoryName =
-            _categoriesCache[transaction.categoryId]?.name.toLowerCase() ?? '';
-        final walletName =
-            _walletsCache[transaction.walletId]?.name.toLowerCase() ?? '';
-        final description = transaction.description.toLowerCase();
-        final note = (transaction.note ?? '').toLowerCase();
-        final amountText = transaction.amount.toStringAsFixed(0);
-
-        return categoryName.contains(_searchQuery) ||
-            walletName.contains(_searchQuery) ||
-            description.contains(_searchQuery) ||
-            note.contains(_searchQuery) ||
-            amountText.contains(_searchQuery);
-      }
+      return item.searchIndex.contains(_searchQuery);
     }).toList();
   }
 
@@ -325,6 +341,9 @@ class _DashboardPageState extends State<DashboardPage> {
 
     switch (_activeFilter.dateRange) {
       case DashboardDateRange.selectedMonth:
+        break;
+      case DashboardDateRange.allTime:
+        parts.add('Semua Waktu');
         break;
       case DashboardDateRange.last30Days:
         parts.add('30 hari terakhir');
@@ -374,39 +393,232 @@ class _DashboardPageState extends State<DashboardPage> {
     return parts.join(' • ');
   }
 
-  Widget _buildFilterSummary() {
+  Widget _buildScopeSegment({
+    required String label,
+    required IconData icon,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required bool isDark,
+    required ColorScheme cs,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8.r),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeInOut,
+          padding: EdgeInsets.symmetric(vertical: 6.h, horizontal: 8.w),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? (isDark ? cs.primary : const Color(0xFF0F172A))
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8.r),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.08),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 13.sp,
+                color: isSelected
+                    ? (isDark ? Colors.black : Colors.white)
+                    : cs.onSurfaceVariant,
+              ),
+              SizedBox(width: 5.w),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11.sp,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    color: isSelected
+                        ? (isDark ? Colors.black : Colors.white)
+                        : cs.onSurfaceVariant,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterSummary(int matchCount) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      margin: EdgeInsets.only(top: 10.h),
-      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
-      decoration: BoxDecoration(
-        color: isDark ? cs.surfaceContainerLow : const Color(0xFFF3F4F6),
-        borderRadius: BorderRadius.circular(10.r),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.filter_alt_outlined,
-            size: 14.sp,
-            color: cs.onSurface.withValues(alpha: 0.6),
-          ),
-          SizedBox(width: 6.w),
-          Expanded(
-            child: Text(
-              _buildFilterSummaryText(),
-              style: TextStyle(
-                fontSize: 11.sp,
-                color: cs.onSurface.withValues(alpha: 0.6),
-                fontWeight: FontWeight.w500,
+    final l10n = context.l10n;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_searchQuery.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            margin: EdgeInsets.only(top: 8.h),
+            padding: EdgeInsets.all(10.w),
+            decoration: BoxDecoration(
+              color: isDark ? cs.surfaceContainerLow : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(14.r),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: isDark ? 0.3 : 0.45),
+                width: 1,
               ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Top Row: Scope Label & Match Count Badge
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.travel_explore_rounded,
+                          size: 14.sp,
+                          color: cs.primary,
+                        ),
+                        SizedBox(width: 5.w),
+                        Text(
+                          l10n.isIndonesian ? 'Cakupan Pencarian' : 'Search Scope',
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.5.h),
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: isDark ? 0.18 : 0.1),
+                        borderRadius: BorderRadius.circular(12.r),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.search_rounded,
+                            size: 11.sp,
+                            color: cs.primary,
+                          ),
+                          SizedBox(width: 4.w),
+                          Text(
+                            l10n.isIndonesian
+                                ? '$matchCount ditemukan'
+                                : '$matchCount found',
+                            style: TextStyle(
+                              fontSize: 10.5.sp,
+                              fontWeight: FontWeight.bold,
+                              color: cs.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 8.h),
+                // Bottom Row: Symmetrical Segmented Control
+                Container(
+                  padding: EdgeInsets.all(3.w),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+                        : const Color(0xFFE2E8F0).withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _buildScopeSegment(
+                          label: l10n.isIndonesian ? 'Semua Riwayat' : 'All History',
+                          icon: Icons.all_inclusive_rounded,
+                          isSelected: _searchScopeAllTime,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _searchScopeAllTime = true;
+                            });
+                          },
+                          isDark: isDark,
+                          cs: cs,
+                        ),
+                      ),
+                      SizedBox(width: 4.w),
+                      Expanded(
+                        child: _buildScopeSegment(
+                          label: '${_months[_selectedDate.month - 1]} ${_selectedDate.year}',
+                          icon: Icons.calendar_month_rounded,
+                          isSelected: !_searchScopeAllTime,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _searchScopeAllTime = false;
+                            });
+                          },
+                          isDark: isDark,
+                          cs: cs,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ],
-      ),
+        if (_activeFilter.hasActiveFilters) ...[
+          Container(
+            width: double.infinity,
+            margin: EdgeInsets.only(top: 6.h),
+            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 7.h),
+            decoration: BoxDecoration(
+              color: isDark ? cs.surfaceContainerLow : const Color(0xFFF3F4F6),
+              borderRadius: BorderRadius.circular(10.r),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.filter_alt_outlined,
+                  size: 14.sp,
+                  color: cs.onSurface.withValues(alpha: 0.6),
+                ),
+                SizedBox(width: 6.w),
+                Expanded(
+                  child: Text(
+                    _buildFilterSummaryText(),
+                    style: TextStyle(
+                      fontSize: 11.sp,
+                      color: cs.onSurface.withValues(alpha: 0.6),
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -751,6 +963,20 @@ class _DashboardPageState extends State<DashboardPage> {
           if (item.transfer != null && item.transfer!.fee > 0) {
             total -= item.transfer!.fee;
           }
+        } else if (item.isDebtPayment) {
+          if (item.debt?.type == 'loan') {
+            total += item.debtPayment!.amount;
+          } else {
+            total -= item.debtPayment!.amount;
+          }
+        } else if (item.isDebt) {
+          if (item.debt!.walletId != null) {
+            if (item.debt!.type == 'debt') {
+              total += item.debt!.totalAmount;
+            } else {
+              total -= item.debt!.totalAmount;
+            }
+          }
         } else if (item.transaction?.type == 'income') {
           total += item.transaction!.amount;
         } else if (item.transaction?.type == 'expense') {
@@ -793,21 +1019,44 @@ class _DashboardPageState extends State<DashboardPage> {
             builder: (context, state) {
               List<TransactionWithDetails> allItems = [];
               if (state is TransactionLoaded) {
-                final txItems = state.transactions.map((t) {
-                  return TransactionWithDetails(
-                    transaction: t,
-                    category: _categoriesCache[t.categoryId],
-                    wallet: _walletsCache[t.walletId],
-                  );
-                });
-                final trItems = state.transfers.map((tr) {
-                  return TransactionWithDetails(
-                    transfer: tr,
-                    wallet: _walletsCache[tr.fromWalletId],
-                    toWallet: _walletsCache[tr.toWalletId],
-                  );
-                });
-                allItems = [...txItems, ...trItems];
+                if (identical(state, _lastLoadedState) && _cachedAllItems.isNotEmpty) {
+                  allItems = _cachedAllItems;
+                } else {
+                  final txItems = state.transactions.map((t) {
+                    return TransactionWithDetails(
+                      transaction: t,
+                      category: _categoriesCache[t.categoryId],
+                      wallet: _walletsCache[t.walletId],
+                    );
+                  });
+                  final trItems = state.transfers.map((tr) {
+                    return TransactionWithDetails(
+                      transfer: tr,
+                      wallet: _walletsCache[tr.fromWalletId],
+                      toWallet: _walletsCache[tr.toWalletId],
+                    );
+                  });
+                  final debtsMap = {for (var d in state.debts) d.id: d};
+                  final dbItems = state.debts.map((d) {
+                    return TransactionWithDetails(
+                      debt: d,
+                      person: state.persons[d.personId],
+                      wallet: d.walletId != null ? _walletsCache[d.walletId] : null,
+                    );
+                  });
+                  final dpItems = state.debtPayments.map((dp) {
+                    final parentDebt = debtsMap[dp.debtId];
+                    return TransactionWithDetails(
+                      debt: parentDebt,
+                      debtPayment: dp,
+                      person: parentDebt != null ? state.persons[parentDebt.personId] : null,
+                      wallet: _walletsCache[dp.walletId],
+                    );
+                  });
+                  allItems = [...txItems, ...trItems, ...dbItems, ...dpItems];
+                  _cachedAllItems = allItems;
+                  _lastLoadedState = state;
+                }
               }
               _allItems = allItems;
 
@@ -845,7 +1094,7 @@ class _DashboardPageState extends State<DashboardPage> {
                             ),
                             if (_activeFilter.hasActiveFilters ||
                                 _searchQuery.isNotEmpty)
-                              _buildFilterSummary(),
+                              _buildFilterSummary(filteredItems.length),
                           ],
                         ),
                       ),
@@ -857,11 +1106,11 @@ class _DashboardPageState extends State<DashboardPage> {
                     ],
                   ),
 
-                  // Floating selected total calculator pill
+                  // Floating selected total calculator pill (Top Floating Position)
                   Positioned(
+                    top: 10.h,
                     left: 16.w,
                     right: 16.w,
-                    bottom: 86.h,
                     child: _buildFloatingSelectedSummary(),
                   ),
                 ],
@@ -887,7 +1136,7 @@ class _DashboardPageState extends State<DashboardPage> {
       child: AnimatedSlide(
         duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
-        offset: isVisible ? Offset.zero : const Offset(0, 1.8),
+        offset: isVisible ? Offset.zero : const Offset(0, -1.5),
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
           opacity: isVisible ? 1.0 : 0.0,
@@ -1109,33 +1358,72 @@ class _DashboardPageState extends State<DashboardPage> {
       );
     }
 
-    // Group by date
-    final groupedTransactions = groupTransactionsByDate(
+    // Flatten grouped list for high-performance virtualized 60fps/120fps rendering
+    final flatList = flattenGroupedTransactions(
       items,
       context.l10n,
     );
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.only(left: 16.w, right: 16.w, top: 12.h),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ...groupedTransactions.entries.map(
-            (entry) => TransactionSection(
-              sectionTitle: entry.key,
-              transactions: entry.value,
-              selectedItemKeys: _selectedItemKeys,
-              isSelectionMode: _isSelectionMode,
-              onToggleSelect: _toggleSelectItem,
-              onLongPressSelect: _onLongPressSelect,
-              onDeleteTransaction: _deleteTransaction,
-              onDeleteTransfer: _deleteTransfer,
+    return ListView.builder(
+      padding: EdgeInsets.only(left: 16.w, right: 16.w, top: 12.h, bottom: 150.h),
+      itemCount: flatList.length,
+      itemBuilder: (context, index) {
+        final listItem = flatList[index];
+        if (listItem is DashboardDateHeaderItem) {
+          return Padding(
+            padding: EdgeInsets.only(top: index == 0 ? 0 : 10.h, bottom: 6.h),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  listItem.title,
+                  style: TextStyle(
+                    fontSize: 14.sp,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                Text(
+                  listItem.formattedDailyTotal,
+                  style: TextStyle(
+                    fontSize: 13.sp,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
             ),
-          ),
-          // Bottom padding for FAB, Nav Bar and Floating Pill
-          SizedBox(height: 160.h),
-        ],
-      ),
+          );
+        } else if (listItem is DashboardTransactionItem) {
+          final item = listItem.item;
+          return TransactionItem(
+            transaction: item.transaction,
+            transfer: item.transfer,
+            debt: item.debt,
+            debtPayment: item.debtPayment,
+            person: item.person,
+            category: item.category,
+            wallet: item.wallet,
+            toWallet: item.toWallet,
+            isSelectionMode: _isSelectionMode,
+            isSelected: _selectedItemKeys.contains(item.uniqueKey),
+            onToggleSelect: () => _toggleSelectItem(item),
+            onLongPressSelect: () => _onLongPressSelect(item),
+            onDelete: () {
+              if (item.isTransfer && item.transfer != null) {
+                _deleteTransfer(item.transfer!.id);
+              } else if (item.isDebt && item.debt != null) {
+                _deleteDebt(item.debt!.id);
+              } else if (item.transaction != null) {
+                _deleteTransaction(item.transaction!.id);
+              }
+            },
+          );
+        }
+        return const SizedBox.shrink();
+      },
     );
   }
 
@@ -1224,6 +1512,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   void dispose() {
+    _searchDebounceTimer?.cancel();
     _categoriesSubscription?.cancel();
     _walletsSubscription?.cancel();
     _cubit.close();

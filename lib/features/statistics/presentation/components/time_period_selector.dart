@@ -73,7 +73,9 @@ class _TimePeriodSelectorState extends State<TimePeriodSelector> {
 
   @override
   Widget build(BuildContext context) {
-    final selectedIndex = periods.indexOf(widget.selectedPeriod);
+    final selectedIndex = periods.indexWhere(
+      (p) => p.toLowerCase() == widget.selectedPeriod.toLowerCase(),
+    );
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
 
@@ -93,7 +95,7 @@ class _TimePeriodSelectorState extends State<TimePeriodSelector> {
               AnimatedPositioned(
                 duration: const Duration(milliseconds: 250),
                 curve: Curves.easeInOut,
-                left: (selectedIndex >= 0 ? selectedIndex : 0) * tabWidth,
+                left: (selectedIndex >= 0 ? selectedIndex : 2) * tabWidth,
                 top: 0,
                 bottom: 0,
                 width: tabWidth,
@@ -114,7 +116,7 @@ class _TimePeriodSelectorState extends State<TimePeriodSelector> {
               // Tab labels
               Row(
                 children: periods.map((period) {
-                  final isSelected = widget.selectedPeriod == period;
+                  final isSelected = widget.selectedPeriod.toLowerCase() == period.toLowerCase();
                   return Expanded(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,

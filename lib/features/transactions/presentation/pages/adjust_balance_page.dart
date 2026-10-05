@@ -6,9 +6,11 @@ import 'package:intl/intl.dart';
 import '../../../../core/injection.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/presentation/components/category_icon.dart';
+import '../../../../core/presentation/components/editable_amount_field.dart';
 import '../../../../core/presentation/components/saku_card.dart';
 import '../../../../core/presentation/components/saku_toast.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_input_helper.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../components/custom_numpad.dart';
 
@@ -31,7 +33,8 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
   late final AppDatabase _db;
   List<Wallet> _wallets = [];
   Wallet? _selectedWallet;
-  String _targetAmount = '0';
+  final TextEditingController _targetAmountController =
+      TextEditingController(text: '0');
   bool _isNumpadVisible = false;
   bool _isLoading = true;
 
@@ -64,7 +67,8 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
       } else {
         _selectedWallet = _wallets.first;
       }
-      _targetAmount = _selectedWallet!.currentBalance.toStringAsFixed(0);
+      _targetAmountController.text =
+          CurrencyFormatter.format(_selectedWallet!.currentBalance.toStringAsFixed(0));
       _updateDefaultNote();
     }
 
@@ -86,32 +90,41 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
 
   @override
   void dispose() {
+    _targetAmountController.dispose();
     _noteFocusNode.dispose();
     _noteController.dispose();
     super.dispose();
   }
 
   void _onKeyPressed(String value) {
+    final res = CurrencyInputHelper.insertKey(
+      currentText: _targetAmountController.text,
+      selection: _targetAmountController.selection,
+      key: value,
+    );
     setState(() {
-      if (_targetAmount == '0') {
-        _targetAmount = value;
-      } else {
-        _targetAmount += value;
-      }
+      _targetAmountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
   void _onDelete() {
+    final res = CurrencyInputHelper.deleteKey(
+      currentText: _targetAmountController.text,
+      selection: _targetAmountController.selection,
+    );
     setState(() {
-      if (_targetAmount.isNotEmpty) {
-        _targetAmount = _targetAmount.substring(0, _targetAmount.length - 1);
-        if (_targetAmount.isEmpty) {
-          _targetAmount = '0';
-        }
-      }
+      _targetAmountController.value = TextEditingValue(
+        text: res.formattedText,
+        selection: TextSelection.collapsed(offset: res.cursorOffset),
+      );
     });
   }
 
+  String get _targetAmount =>
+      CurrencyInputHelper.extractRawDigits(_targetAmountController.text);
   double get _currentBalance => _selectedWallet?.currentBalance ?? 0.0;
   double get _targetBalance => double.tryParse(_targetAmount) ?? 0.0;
   double get _diff => _targetBalance - _currentBalance;
@@ -288,8 +301,8 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
                           Navigator.pop(ctx);
                           setState(() {
                             _selectedWallet = w;
-                            _targetAmount =
-                                w.currentBalance.toStringAsFixed(0);
+                            _targetAmountController.text =
+                                CurrencyFormatter.format(w.currentBalance.toStringAsFixed(0));
                             _updateDefaultNote();
                           });
                         },
@@ -825,28 +838,28 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
 
   Widget _buildTargetInputCard(ColorScheme cs, bool isDark) {
     final l10n = context.l10n;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        _noteFocusNode.unfocus();
-        FocusScope.of(context).unfocus();
-        setState(() => _isNumpadVisible = !_isNumpadVisible);
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16.r),
-          border: _isNumpadVisible
-              ? Border.all(color: const Color(0xFF10B981), width: 1.5)
-              : null,
-        ),
-        child: SakuCard(
-          margin: EdgeInsets.zero,
-          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
-          borderRadius: 16.r,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16.r),
+        border: _isNumpadVisible
+            ? Border.all(color: const Color(0xFF10B981), width: 1.5)
+            : null,
+      ),
+      child: SakuCard(
+        margin: EdgeInsets.zero,
+        padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+        borderRadius: 16.r,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                _noteFocusNode.unfocus();
+                FocusScope.of(context).unfocus();
+                setState(() => _isNumpadVisible = !_isNumpadVisible);
+              },
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Row(
@@ -886,50 +899,45 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
                   ),
                 ],
               ),
-              SizedBox(height: 8.h),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text(
-                    'Rp',
-                    style: TextStyle(
-                      fontSize: 18.sp,
-                      fontWeight: FontWeight.bold,
-                      color: cs.onSurface.withValues(alpha: 0.5),
-                    ),
+            ),
+            SizedBox(height: 8.h),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                _noteFocusNode.unfocus();
+                FocusScope.of(context).unfocus();
+                if (!_isNumpadVisible) {
+                  setState(() => _isNumpadVisible = true);
+                }
+              },
+              child: SizedBox(
+                width: double.infinity,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: EditableAmountField(
+                    controller: _targetAmountController,
+                    fontSize: 24.sp,
+                    prefixFontSize: 18.sp,
+                    onTap: () {
+                      _noteFocusNode.unfocus();
+                      FocusScope.of(context).unfocus();
+                      if (!_isNumpadVisible) {
+                        setState(() => _isNumpadVisible = true);
+                      }
+                    },
+                    onClear: () {
+                      setState(() {
+                        _targetAmountController.value = const TextEditingValue(
+                          text: '0',
+                          selection: TextSelection.collapsed(offset: 1),
+                        );
+                      });
+                    },
                   ),
-                  SizedBox(width: 8.w),
-                  Expanded(
-                    child: Text(
-                      CurrencyFormatter.format(_targetAmount),
-                      style: TextStyle(
-                        fontSize: 24.sp,
-                        fontWeight: FontWeight.bold,
-                        color: cs.onSurface,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                  ),
-                  if (_targetAmount != '0')
-                    GestureDetector(
-                      onTap: () => setState(() => _targetAmount = '0'),
-                      child: Container(
-                        padding: EdgeInsets.all(4.w),
-                        decoration: BoxDecoration(
-                          color: cs.onSurface.withValues(alpha: 0.06),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.close_rounded,
-                          color: cs.onSurfaceVariant,
-                          size: 15.sp,
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

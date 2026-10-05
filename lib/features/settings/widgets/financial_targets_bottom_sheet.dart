@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -331,42 +332,58 @@ class _FinancialTargetsBottomSheetState extends State<FinancialTargetsBottomShee
                         ),
                       ),
                       SizedBox(height: 8.h),
-                      Container(
-                        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
-                        decoration: BoxDecoration(
-                          color: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.4) : const Color(0xFFF9FAFB),
-                          borderRadius: BorderRadius.circular(14.r),
-                          border: Border.all(color: cs.outline.withValues(alpha: 0.2)),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<int>(
-                            value: selectedDayOfMonth,
-                            isExpanded: true,
-                            icon: Icon(Icons.keyboard_arrow_down_rounded, color: cs.primary),
-                            items: List.generate(31, (i) => i + 1).map((day) {
-                              return DropdownMenuItem<int>(
-                                value: day,
-                                child: Row(
+                      InkWell(
+                        onTap: () {
+                          _showDayPickerBottomSheet(
+                            ctx,
+                            selectedDayOfMonth,
+                            (newDay) => setSheetState(() => selectedDayOfMonth = newDay),
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(14.r),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
+                          decoration: BoxDecoration(
+                            color: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.4) : const Color(0xFFF9FAFB),
+                            borderRadius: BorderRadius.circular(14.r),
+                            border: Border.all(color: cs.outline.withValues(alpha: 0.2)),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: EdgeInsets.all(8.w),
+                                decoration: BoxDecoration(
+                                  color: cs.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10.r),
+                                ),
+                                child: Icon(Icons.event_repeat_rounded, size: 20.sp, color: cs.primary),
+                              ),
+                              SizedBox(width: 12.w),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(Icons.calendar_today_rounded, size: 16.sp, color: cs.primary),
-                                    SizedBox(width: 10.w),
                                     Text(
-                                      l10n.everyMonthDay(day),
+                                      l10n.everyMonthDay(selectedDayOfMonth),
                                       style: TextStyle(
                                         fontSize: 14.sp,
-                                        fontWeight: FontWeight.w600,
+                                        fontWeight: FontWeight.bold,
                                         color: cs.onSurface,
+                                      ),
+                                    ),
+                                    SizedBox(height: 1.h),
+                                    Text(
+                                      l10n.tapToChangeDate,
+                                      style: TextStyle(
+                                        fontSize: 10.sp,
+                                        color: cs.onSurface.withValues(alpha: 0.5),
                                       ),
                                     ),
                                   ],
                                 ),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setSheetState(() => selectedDayOfMonth = val);
-                              }
-                            },
+                              ),
+                              Icon(Icons.calendar_month_rounded, size: 20.sp, color: cs.primary),
+                            ],
                           ),
                         ),
                       ),
@@ -492,6 +509,293 @@ class _FinancialTargetsBottomSheetState extends State<FinancialTargetsBottomShee
                           ),
                         ),
                       ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showDayPickerBottomSheet(
+    BuildContext parentCtx,
+    int initialDay,
+    ValueChanged<int> onDaySelected,
+  ) {
+    int tempDay = initialDay;
+
+    showModalBottomSheet(
+      context: parentCtx,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setPickerState) {
+          final theme = Theme.of(ctx);
+          final cs = theme.colorScheme;
+          final isDark = theme.brightness == Brightness.dark;
+          final l10n = ctx.l10n;
+
+          final quickDays = [1, 10, 15, 20, 25, 30];
+
+          return Container(
+            decoration: BoxDecoration(
+              color: cs.surface,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20.w, 12.h, 20.w, 20.h),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Drag Handle
+                    Center(
+                      child: Container(
+                        width: 44.w,
+                        height: 4.h,
+                        decoration: BoxDecoration(
+                          color: cs.onSurface.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(2.r),
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: 16.h),
+
+                    // Header
+                    Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(10.w),
+                          decoration: BoxDecoration(
+                            color: cs.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12.r),
+                          ),
+                          child: Icon(
+                            Icons.calendar_month_rounded,
+                            color: cs.primary,
+                            size: 22.sp,
+                          ),
+                        ),
+                        SizedBox(width: 12.w),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.selectMonthlyDateTitle,
+                                style: TextStyle(
+                                  fontSize: 17.sp,
+                                  fontWeight: FontWeight.bold,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              SizedBox(height: 2.h),
+                              Text(
+                                l10n.selectMonthlyDateSubtitle,
+                                style: TextStyle(
+                                  fontSize: 11.5.sp,
+                                  color: cs.onSurface.withValues(alpha: 0.6),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(sheetContext),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 16.h),
+
+                    // Quick Selection Chips
+                    Text(
+                      l10n.quickSelect,
+                      style: TextStyle(
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    SizedBox(height: 8.h),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: Row(
+                        children: quickDays.map((d) {
+                          final isSelected = tempDay == d;
+                          String label;
+                          if (d == 1) {
+                            label = l10n.isIndonesian ? 'Tgl 1 (Awal)' : 'Day 1';
+                          } else if (d == 15) {
+                            label = l10n.isIndonesian ? 'Tgl 15 (Tengah)' : 'Day 15';
+                          } else if (d == 25) {
+                            label = l10n.isIndonesian ? 'Tgl 25 (Gajian)' : 'Day 25 (Payday)';
+                          } else if (d == 30) {
+                            label = l10n.isIndonesian ? 'Tgl 30 (Akhir)' : 'Day 30';
+                          } else {
+                            label = l10n.isIndonesian ? 'Tgl $d' : 'Day $d';
+                          }
+
+                          return Padding(
+                            padding: EdgeInsets.only(right: 8.w),
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setPickerState(() => tempDay = d);
+                              },
+                              borderRadius: BorderRadius.circular(10.r),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 150),
+                                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 7.h),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? cs.primary
+                                      : (isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.35) : const Color(0xFFF3F4F6)),
+                                  borderRadius: BorderRadius.circular(10.r),
+                                  border: Border.all(
+                                    color: isSelected ? cs.primary : cs.outline.withValues(alpha: 0.15),
+                                  ),
+                                ),
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12.sp,
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    color: isSelected ? cs.onPrimary : cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    SizedBox(height: 16.h),
+
+                    // Calendar Days Grid (7 columns, 1..31)
+                    Container(
+                      padding: EdgeInsets.all(12.w),
+                      decoration: BoxDecoration(
+                        color: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.2) : const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(16.r),
+                        border: Border.all(color: cs.outline.withValues(alpha: 0.12)),
+                      ),
+                      child: GridView.builder(
+                        physics: const NeverScrollableScrollPhysics(),
+                        shrinkWrap: true,
+                        itemCount: 31,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 7,
+                          mainAxisSpacing: 8.h,
+                          crossAxisSpacing: 6.w,
+                          childAspectRatio: 1.0,
+                        ),
+                        itemBuilder: (gridCtx, idx) {
+                          final day = idx + 1;
+                          final isSelected = tempDay == day;
+
+                          return InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setPickerState(() => tempDay = day);
+                            },
+                            borderRadius: BorderRadius.circular(10.r),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? cs.primary
+                                    : (isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.4) : Colors.white),
+                                borderRadius: BorderRadius.circular(10.r),
+                                border: Border.all(
+                                  color: isSelected ? cs.primary : cs.outline.withValues(alpha: 0.15),
+                                  width: isSelected ? 1.5 : 1,
+                                ),
+                                boxShadow: isSelected
+                                    ? [
+                                        BoxShadow(
+                                          color: cs.primary.withValues(alpha: 0.35),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '$day',
+                                style: TextStyle(
+                                  fontSize: 14.sp,
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                  color: isSelected ? cs.onPrimary : cs.onSurface,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    SizedBox(height: 14.h),
+
+                    // Information Banner
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12.r),
+                        border: Border.all(color: cs.primary.withValues(alpha: 0.2)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline_rounded, size: 18.sp, color: cs.primary),
+                          SizedBox(width: 10.w),
+                          Expanded(
+                            child: Text(
+                              l10n.targetRepeatInfo(tempDay),
+                              style: TextStyle(
+                                fontSize: 11.5.sp,
+                                color: cs.onSurface.withValues(alpha: 0.8),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: 16.h),
+
+                    // Confirm Selection Button
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          onDaySelected(tempDay);
+                          Navigator.pop(sheetContext);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: cs.primary,
+                          foregroundColor: cs.onPrimary,
+                          elevation: 0,
+                          padding: EdgeInsets.symmetric(vertical: 14.h),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                          ),
+                        ),
+                        child: Text(
+                          l10n.selectThisDate,
+                          style: TextStyle(
+                            fontSize: 14.sp,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),

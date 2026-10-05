@@ -93,9 +93,9 @@ class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
 
     String countdownBadge;
     if (calculation.status == RunwayStatus.noTarget) {
-      countdownBadge = l10n.setTargetDate;
+      countdownBadge = l10n.isIndonesian ? 'Belum Ada' : 'None';
     } else if (calculation.status == RunwayStatus.reachedToday) {
-      countdownBadge = l10n.targetReachedToday;
+      countdownBadge = l10n.isIndonesian ? 'Hari Ini 🎉' : 'Today 🎉';
     } else {
       countdownBadge = l10n.daysLeftCount(calculation.daysRemaining);
     }
@@ -109,16 +109,16 @@ class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top Row: Title + Target Badge + Settings Button
+          // 1. Top Row: Icon + Title/Target Date + Compact Badge & Settings Button
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 34.w,
-                height: 34.w,
+                width: 36.w,
+                height: 36.w,
                 decoration: BoxDecoration(
                   color: statusBgColor,
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(10.r),
                 ),
                 alignment: Alignment.center,
                 child: Icon(statusIcon, color: statusColor, size: 18.sp),
@@ -127,149 +127,313 @@ class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       calculation.nextTarget != null
                           ? calculation.nextTarget!.title
                           : l10n.dailySpendingAllocation,
                       style: TextStyle(
-                        fontSize: 13.sp,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5.sp,
+                        fontWeight: FontWeight.bold,
                         color: cs.onSurface,
                         letterSpacing: -0.2,
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     SizedBox(height: 2.h),
                     Text(
                       calculation.targetDate != null
-                          ? 'Target: ${DateFormat('d MMMM yyyy', l10n.dateLocaleCode).format(calculation.targetDate!)}'
+                          ? 'Target: ${DateFormat('d MMM yyyy', l10n.dateLocaleCode).format(calculation.targetDate!)}'
                           : l10n.noActiveTarget,
                       style: TextStyle(
                         fontSize: 11.sp,
-                        color: cs.onSurface.withValues(alpha: 0.55),
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.75),
                         fontWeight: FontWeight.w500,
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
               SizedBox(width: 8.w),
-              InkWell(
-                onTap: () => FinancialTargetsBottomSheet.show(
-                  context,
-                  initialTargets: _targets,
-                  onTargetsChanged: () {
-                    _loadTargets();
-                    widget.onTargetUpdated?.call();
-                  },
-                ),
-                borderRadius: BorderRadius.circular(20.r),
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
-                  decoration: BoxDecoration(
-                    color: isDark ? cs.surfaceContainerHighest : const Color(0xFFF3F4F6),
-                    borderRadius: BorderRadius.circular(20.r),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        countdownBadge,
-                        style: TextStyle(
-                          fontSize: 11.sp,
-                          fontWeight: FontWeight.bold,
-                          color: statusColor,
-                        ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                    decoration: BoxDecoration(
+                      color: statusBgColor,
+                      borderRadius: BorderRadius.circular(8.r),
+                      border: Border.all(
+                        color: statusColor.withValues(alpha: 0.25),
+                        width: 1,
                       ),
-                      SizedBox(width: 4.w),
-                      Icon(Icons.tune_rounded, size: 13.sp, color: cs.onSurface.withValues(alpha: 0.6)),
-                    ],
+                    ),
+                    child: Text(
+                      countdownBadge,
+                      style: TextStyle(
+                        fontSize: 10.5.sp,
+                        fontWeight: FontWeight.bold,
+                        color: statusColor,
+                      ),
+                    ),
                   ),
-                ),
+                  SizedBox(width: 5.w),
+                  InkWell(
+                    onTap: () => FinancialTargetsBottomSheet.show(
+                      context,
+                      initialTargets: _targets,
+                      onTargetsChanged: () {
+                        _loadTargets();
+                        widget.onTargetUpdated?.call();
+                      },
+                    ),
+                    borderRadius: BorderRadius.circular(8.r),
+                    child: Container(
+                      padding: EdgeInsets.all(5.5.w),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? cs.surfaceContainerHighest.withValues(alpha: 0.5)
+                            : const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(8.r),
+                      ),
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: 15.sp,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-          SizedBox(height: 12.h),
+          SizedBox(height: 10.h),
 
-          // Main Metric Row
-          if (calculation.status != RunwayStatus.noTarget && calculation.status != RunwayStatus.reachedToday) ...[
+          // 2. Financial Metrics Row
+          if (calculation.status == RunwayStatus.reachedToday) ...[
             Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  'Rp $formattedDaily',
-                  style: TextStyle(
-                    fontSize: 22.sp,
-                    fontWeight: FontWeight.w800,
-                    color: cs.onSurface,
-                    letterSpacing: -0.6,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.isIndonesian ? 'Status Target' : 'Target Status',
+                        style: TextStyle(
+                          fontSize: 10.5.sp,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      SizedBox(height: 2.h),
+                      Row(
+                        children: [
+                          Icon(Icons.check_circle_rounded, size: 16.sp, color: statusColor),
+                          SizedBox(width: 5.w),
+                          Flexible(
+                            child: Text(
+                              l10n.targetIncomeDay,
+                              style: TextStyle(
+                                fontSize: 13.sp,
+                                fontWeight: FontWeight.w800,
+                                color: statusColor,
+                                letterSpacing: -0.3,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                SizedBox(width: 4.w),
-                Text(
-                  l10n.perDay,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    fontWeight: FontWeight.w600,
-                    color: cs.onSurface.withValues(alpha: 0.5),
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 9.w, vertical: 5.h),
+                  decoration: BoxDecoration(
+                    color: isDark ? cs.surfaceContainerLow : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8.r),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.3),
+                      width: 1,
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${l10n.balancePrefix} Rp $formattedTotal',
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    fontWeight: FontWeight.w500,
-                    color: cs.onSurface.withValues(alpha: 0.6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.isIndonesian ? 'Sisa Saldo' : 'Remaining Balance',
+                        style: TextStyle(
+                          fontSize: 9.5.sp,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      SizedBox(height: 1.h),
+                      Text(
+                        'Rp $formattedTotal',
+                        style: TextStyle(
+                          fontSize: 11.5.sp,
+                          fontWeight: FontWeight.bold,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-          ] else if (calculation.status == RunwayStatus.reachedToday) ...[
+          ] else if (calculation.status != RunwayStatus.noTarget) ...[
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  l10n.targetIncomeDay,
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    fontWeight: FontWeight.bold,
-                    color: statusColor,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.isIndonesian ? 'Jatah Belanja Aman' : 'Safe Daily Allowance',
+                        style: TextStyle(
+                          fontSize: 10.5.sp,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      SizedBox(height: 1.h),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            'Rp $formattedDaily',
+                            style: TextStyle(
+                              fontSize: 19.sp,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurface,
+                              letterSpacing: -0.5,
+                            ),
+                          ),
+                          SizedBox(width: 4.w),
+                          Text(
+                            l10n.perDay,
+                            style: TextStyle(
+                              fontSize: 11.5.sp,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  '${l10n.remainingBalanceLabel} Rp $formattedTotal',
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    fontWeight: FontWeight.w600,
-                    color: cs.onSurface.withValues(alpha: 0.6),
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 9.w, vertical: 5.h),
+                  decoration: BoxDecoration(
+                    color: isDark ? cs.surfaceContainerLow : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8.r),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.3),
+                      width: 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.isIndonesian ? 'Total Saldo' : 'Total Balance',
+                        style: TextStyle(
+                          fontSize: 9.5.sp,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      SizedBox(height: 1.h),
+                      Text(
+                        'Rp $formattedTotal',
+                        style: TextStyle(
+                          fontSize: 11.5.sp,
+                          fontWeight: FontWeight.bold,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
+            ),
+          ] else ...[
+            InkWell(
+              onTap: () => FinancialTargetsBottomSheet.show(
+                context,
+                initialTargets: _targets,
+                onTargetsChanged: () {
+                  _loadTargets();
+                  widget.onTargetUpdated?.call();
+                },
+              ),
+              borderRadius: BorderRadius.circular(9.r),
+              child: Container(
+                width: double.infinity,
+                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(9.r),
+                  border: Border.all(
+                    color: cs.primary.withValues(alpha: 0.2),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add_circle_outline_rounded, size: 14.sp, color: cs.primary),
+                    SizedBox(width: 6.w),
+                    Text(
+                      l10n.addNewTarget,
+                      style: TextStyle(
+                        fontSize: 11.5.sp,
+                        fontWeight: FontWeight.w600,
+                        color: cs.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
 
           SizedBox(height: 8.h),
 
-          // Smart Advice Box
+          // 3. Smart Advice Box
           Container(
             width: double.infinity,
-            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 7.5.h),
             decoration: BoxDecoration(
-              color: statusBgColor.withValues(alpha: 0.6),
+              color: statusBgColor.withValues(alpha: isDark ? 0.2 : 0.5),
               borderRadius: BorderRadius.circular(10.r),
+              border: Border.all(
+                color: statusColor.withValues(alpha: 0.15),
+                width: 1,
+              ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: EdgeInsets.only(top: 2.h),
+                  padding: EdgeInsets.only(top: 1.5.h),
                   child: Icon(Icons.auto_awesome_rounded, size: 13.sp, color: statusColor),
                 ),
-                SizedBox(width: 6.w),
+                SizedBox(width: 7.w),
                 Expanded(
                   child: Text(
                     calculation.adviceMessage,

@@ -704,7 +704,7 @@ class _CategoryTransactionsPageState extends State<CategoryTransactionsPage> {
         DateFormat('d MMMM yyyy', l10n.dateLocaleCode).format(tx.transactionDate);
     final targetDescription = tx.description.isNotEmpty
         ? tx.description
-        : 'Transaksi ${widget.categoryName}';
+        : widget.categoryName;
 
     return Padding(
       padding: EdgeInsets.only(bottom: 8.h),
@@ -720,7 +720,7 @@ class _CategoryTransactionsPageState extends State<CategoryTransactionsPage> {
             categoryColor: widget.color,
             categoryTotalAmount: widget.totalAmount,
             allCategoryTransactions: allCategoryTransactions,
-            period: widget.period,
+            period: widget.period.toLowerCase() == 'all' ? 'Monthly' : widget.period,
             targetDate: widget.targetDate,
             customRange: widget.customRange,
           );
@@ -751,7 +751,7 @@ class _CategoryTransactionsPageState extends State<CategoryTransactionsPage> {
                   Text(
                     tx.description.isNotEmpty
                         ? tx.description
-                        : 'Transaksi ${widget.categoryName}',
+                        : widget.categoryName,
                     style: TextStyle(
                       fontSize: 13.sp,
                       fontWeight: FontWeight.w600,

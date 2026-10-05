@@ -6,7 +6,6 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/saku_home_widget_service.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../../widgets/account_card.dart';
-import '../../widgets/spending_planner_card.dart';
 import 'add_edit_wallet_page.dart';
 import 'wallet_detail_page.dart';
 
@@ -125,33 +124,16 @@ class _WalletListPageState extends State<WalletListPage> {
             return _buildEmptyState();
           }
 
-          final totalBalance = wallets.fold<double>(
-            0.0,
-            (sum, w) => sum + (w.isHidden ? 0.0 : w.currentBalance),
-          );
-
-          return Column(
-            children: [
-              Padding(
-                padding: EdgeInsets.only(left: 20.w, right: 20.w, top: 16.h),
-                child: SpendingPlannerCard(
-                  totalBalance: totalBalance,
-                  onTargetUpdated: () {
-                    setState(() {});
-                  },
-                ),
-              ),
-              Expanded(
-                child: ReorderableListView.builder(
-                  padding: EdgeInsets.only(
-                    left: 20.w,
-                    right: 20.w,
-                    top: 4.h,
-                    bottom: 88.h,
-                  ),
-                  itemCount: wallets.length,
-                  onReorder: (oldIndex, newIndex) =>
-                      _onReorder(wallets, oldIndex, newIndex),
+          return ReorderableListView.builder(
+            padding: EdgeInsets.only(
+              left: 20.w,
+              right: 20.w,
+              top: 16.h,
+              bottom: 88.h,
+            ),
+            itemCount: wallets.length,
+            onReorder: (oldIndex, newIndex) =>
+                _onReorder(wallets, oldIndex, newIndex),
                   proxyDecorator: (child, index, animation) {
                     final double animValue = Curves.easeInOut.transform(
                       animation.value,
@@ -216,10 +198,7 @@ class _WalletListPageState extends State<WalletListPage> {
                       ),
                     );
                   },
-                ),
-              ),
-            ],
-          );
+                );
         },
       ),
     );

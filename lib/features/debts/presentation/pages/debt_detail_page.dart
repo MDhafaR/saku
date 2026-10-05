@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart' as intl;
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +12,7 @@ import '../../../../core/presentation/components/saku_toast.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../cubit/debt_cubit.dart';
+import 'add_loan_page.dart';
 
 class DebtDetailPage extends StatefulWidget {
   final Debt debt;
@@ -31,8 +33,10 @@ class DebtDetailPage extends StatefulWidget {
 class _DebtDetailPageState extends State<DebtDetailPage> {
   final DebtCubit _cubit = locator<DebtCubit>();
   List<DebtPayment> _payments = [];
+  Map<int, Wallet> _walletMap = {};
   bool _isLoading = true;
   Debt? _debt;
+  Person? _person;
 
   Future<void> _handleCall() async {
     final l10n = context.l10n;
@@ -64,6 +68,7 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
   Future<void> _loadData() async {
     final debt = await _cubit.getDebt(widget.debt.id);
     final payments = await _cubit.getPayments(widget.debt.id);
+    final wallets = await _cubit.getWallets();
 
     if (mounted) {
       if (debt == null) {
@@ -71,11 +76,35 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
         Navigator.pop(context);
         return;
       }
+      final person = await _cubit.getPersonById(debt.personId);
+      if (!mounted) return;
       setState(() {
         _debt = debt;
+        _person = person;
         _payments = payments;
+        _walletMap = {for (var w in wallets) w.id: w};
         _isLoading = false;
       });
+    }
+  }
+
+  Future<void> _handleEdit() async {
+    final debt = _debt ?? widget.debt;
+    final person = _person ?? await _cubit.getPersonById(debt.personId);
+    if (!mounted) return;
+
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AddLoanPage(
+          debtToEdit: debt,
+          personToEdit: person,
+        ),
+      ),
+    );
+
+    if (result == true) {
+      _loadData();
     }
   }
 
@@ -126,8 +155,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
         ),
         content: Text(
           l10n.isIndonesian
-              ? 'Pembayaran terakhir akan dihapus dan status akan kembali ke sebelumnya.'
-              : 'The last payment will be removed and status will revert.',
+              ? 'Pembayaran terakhir akan dihapus, saldo dompet dikembalikan, dan status akan kembali ke sebelumnya.'
+              : 'The last payment will be removed, wallet refunded, and status will revert.',
         ),
         actions: [
           TextButton(
@@ -149,10 +178,366 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
     }
   }
 
-  Future<void> _showPaymentDialog({double? initialAmount}) async {
+  Future<void> _showPaymentOptionsModal(DebtPayment payment) async {
+    final l10n = context.l10n;
+    final wallet = _walletMap[payment.walletId];
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final cs = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.1),
+                blurRadius: 20.r,
+                offset: Offset(0, -3.h),
+              ),
+            ],
+          ),
+          padding: EdgeInsets.fromLTRB(18.w, 10.h, 18.w, 24.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Drag Handle
+              Center(
+                child: Container(
+                  width: 36.w,
+                  height: 4.h,
+                  decoration: BoxDecoration(
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(2.r),
+                  ),
+                ),
+              ),
+              SizedBox(height: 14.h),
+
+              // Title & Close Button
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    l10n.isIndonesian
+                        ? 'Opsi Riwayat Pembayaran'
+                        : 'Payment History Options',
+                    style: TextStyle(
+                      fontSize: 15.sp,
+                      fontWeight: FontWeight.bold,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(ctx),
+                    child: Container(
+                      padding: EdgeInsets.all(5.w),
+                      decoration: BoxDecoration(
+                        color: cs.onSurface.withValues(alpha: 0.06),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 16.sp,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: 14.h),
+
+              // Payment Summary Card
+              Container(
+                padding: EdgeInsets.all(12.w),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? cs.surfaceContainerLow
+                      : const Color(0xFFF9FAFB),
+                  borderRadius: BorderRadius.circular(14.r),
+                  border: Border.all(
+                    color: isDark
+                        ? cs.outline.withValues(alpha: 0.2)
+                        : const Color(0xFFE5E7EB),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40.w,
+                      height: 40.w,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFECFDF5),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_circle,
+                        color: AppTheme.semanticGreen,
+                        size: 20.sp,
+                      ),
+                    ),
+                    SizedBox(width: 12.w),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            payment.note?.isNotEmpty == true
+                                ? payment.note!
+                                : (l10n.isIndonesian
+                                    ? 'Pembayaran'
+                                    : 'Payment'),
+                            style: TextStyle(
+                              fontSize: 13.5.sp,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                          SizedBox(height: 2.h),
+                          Text(
+                            '${intl.DateFormat('dd MMM yyyy', l10n.dateLocaleCode).format(payment.paymentDate)} • ${wallet?.name ?? (l10n.isIndonesian ? 'Dompet' : 'Wallet')}',
+                            style: TextStyle(
+                              fontSize: 11.5.sp,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      'Rp ${_formatPrice(payment.amount)}',
+                      style: TextStyle(
+                        fontSize: 14.sp,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.semanticGreen,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              SizedBox(height: 16.h),
+
+              // Action 1: Edit
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showPaymentDialog(paymentToEdit: payment);
+                  },
+                  borderRadius: BorderRadius.circular(14.r),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 14.w,
+                      vertical: 12.h,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? cs.surfaceContainerLow
+                          : const Color(0xFFF9FAFB),
+                      borderRadius: BorderRadius.circular(14.r),
+                      border: Border.all(
+                        color: isDark
+                            ? cs.outline.withValues(alpha: 0.2)
+                            : const Color(0xFFE5E7EB),
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(8.w),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                          child: Icon(
+                            Icons.edit_outlined,
+                            color: AppTheme.primaryBlue,
+                            size: 18.sp,
+                          ),
+                        ),
+                        SizedBox(width: 12.w),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.isIndonesian
+                                    ? 'Edit Pembayaran'
+                                    : 'Edit Payment',
+                                style: TextStyle(
+                                  fontSize: 13.sp,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              SizedBox(height: 2.h),
+                              Text(
+                                l10n.isIndonesian
+                                    ? 'Ubah nominal, dompet, tanggal, atau catatan'
+                                    : 'Change amount, wallet, date, or note',
+                                style: TextStyle(
+                                  fontSize: 11.sp,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: cs.onSurfaceVariant,
+                          size: 18.sp,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              SizedBox(height: 10.h),
+
+              // Action 2: Delete
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: Text(
+                          l10n.isIndonesian
+                              ? 'Hapus Pembayaran Ini?'
+                              : 'Delete This Payment?',
+                        ),
+                        content: Text(
+                          l10n.isIndonesian
+                              ? 'Nominal pembayaran akan dikembalikan ke saldo dompet dan sisa tagihan akan dihitung ulang.'
+                              : 'The payment amount will be refunded to wallet balance and the remaining balance will be recalculated.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: Text(l10n.cancel),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppTheme.semanticRed,
+                            ),
+                            child: Text(l10n.delete),
+                          ),
+                        ],
+                      ),
+                    );
+
+                    if (confirm == true) {
+                      await _cubit.deletePayment(payment.id);
+                      if (mounted) {
+                        SakuToast.showSuccess(
+                          context,
+                          l10n.isIndonesian
+                              ? 'Pembayaran berhasil dihapus'
+                              : 'Payment deleted successfully',
+                        );
+                      }
+                      _loadData();
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(14.r),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 14.w,
+                      vertical: 12.h,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.semanticRed.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(14.r),
+                      border: Border.all(
+                        color: AppTheme.semanticRed.withValues(alpha: 0.25),
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(8.w),
+                          decoration: BoxDecoration(
+                            color: AppTheme.semanticRed.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                          child: Icon(
+                            Icons.delete_outline_rounded,
+                            color: AppTheme.semanticRed,
+                            size: 18.sp,
+                          ),
+                        ),
+                        SizedBox(width: 12.w),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.isIndonesian
+                                    ? 'Hapus Pembayaran'
+                                    : 'Delete Payment',
+                                style: TextStyle(
+                                  fontSize: 13.sp,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.semanticRed,
+                                ),
+                              ),
+                              SizedBox(height: 2.h),
+                              Text(
+                                l10n.isIndonesian
+                                    ? 'Hapus transaksi dan kembalikan saldo dompet'
+                                    : 'Remove transaction and refund wallet balance',
+                                style: TextStyle(
+                                  fontSize: 11.sp,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppTheme.semanticRed,
+                          size: 18.sp,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showPaymentDialog({
+    DebtPayment? paymentToEdit,
+    double? initialAmount,
+  }) async {
     final l10n = context.l10n;
     final debt = _debt ?? widget.debt;
-    final remaining = (debt.totalAmount - debt.paidAmount).clamp(0.0, double.infinity);
+    final remaining = (debt.totalAmount - debt.paidAmount).clamp(
+      0.0,
+      double.infinity,
+    );
     final wallets = await _cubit.getWallets();
     if (wallets.isEmpty) {
       if (mounted) {
@@ -166,17 +551,34 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
 
     if (!mounted) return;
 
-    Wallet selectedWallet = wallets.first;
+    final isEditing = paymentToEdit != null;
+    final defaultWalletId = isEditing
+        ? paymentToEdit.walletId
+        : (debt.walletId ?? (wallets.isNotEmpty ? wallets.first.id : null));
+
+    Wallet selectedWallet = wallets.firstWhere(
+      (w) => w.id == defaultWalletId,
+      orElse: () => wallets.first,
+    );
+
+    final initialAmountStr = isEditing
+        ? CurrencyFormatter.format(paymentToEdit.amount.toStringAsFixed(0))
+        : (initialAmount != null && initialAmount > 0
+            ? CurrencyFormatter.format(initialAmount.toStringAsFixed(0))
+            : (remaining > 0 ? CurrencyFormatter.format(remaining.toStringAsFixed(0)) : ''));
+
     final amountController = TextEditingController(
-      text: initialAmount != null && initialAmount > 0
-          ? initialAmount.toStringAsFixed(0)
-          : (remaining > 0 ? remaining.toStringAsFixed(0) : ''),
+      text: initialAmountStr,
     );
     final noteController = TextEditingController(
-      text: initialAmount != null
-          ? (l10n.isIndonesian ? 'Pelunasan' : 'Settlement')
-          : '',
+      text: isEditing
+          ? (paymentToEdit.note ?? '')
+          : (initialAmount != null
+              ? (l10n.isIndonesian ? 'Pelunasan' : 'Settlement')
+              : ''),
     );
+    DateTime selectedPaymentDate =
+        isEditing ? paymentToEdit.paymentDate : DateTime.now();
     bool isWalletDropdownOpen = false;
 
     await showModalBottomSheet(
@@ -234,7 +636,13 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              l10n.isIndonesian ? 'Catat Pembayaran' : 'Record Payment',
+                              isEditing
+                                  ? (l10n.isIndonesian
+                                      ? 'Edit Pembayaran'
+                                      : 'Edit Payment')
+                                  : (l10n.isIndonesian
+                                      ? 'Catat Pembayaran'
+                                      : 'Record Payment'),
                               style: TextStyle(
                                 fontSize: 16.sp,
                                 fontWeight: FontWeight.bold,
@@ -242,13 +650,15 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                 letterSpacing: -0.2,
                               ),
                             ),
-                            if (remaining > 0) ...[
+                            if (!isEditing && remaining > 0) ...[
                               SizedBox(height: 2.h),
                               Text(
                                 '${l10n.isIndonesian ? 'Sisa tagihan' : 'Remaining'}: Rp ${_formatPrice(remaining)}',
                                 style: TextStyle(
                                   fontSize: 11.5.sp,
-                                  color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                                  color: cs.onSurfaceVariant.withValues(
+                                    alpha: 0.75,
+                                  ),
                                 ),
                               ),
                             ],
@@ -276,9 +686,14 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
 
                     // 1. Amount Field Card (Clean Borderless Input)
                     Container(
-                      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 14.w,
+                        vertical: 10.h,
+                      ),
                       decoration: BoxDecoration(
-                        color: isDark ? cs.surfaceContainerLow : const Color(0xFFF9FAFB),
+                        color: isDark
+                            ? cs.surfaceContainerLow
+                            : const Color(0xFFF9FAFB),
                         borderRadius: BorderRadius.circular(14.r),
                         border: Border.all(
                           color: isDark
@@ -301,10 +716,13 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                   color: cs.onSurfaceVariant,
                                 ),
                               ),
-                              if (remaining > 0)
+                              if (!isEditing && remaining > 0)
                                 GestureDetector(
                                   onTap: () {
-                                    amountController.text = remaining.toStringAsFixed(0);
+                                    final formattedRemaining = CurrencyFormatter.format(
+                                      remaining.toStringAsFixed(0),
+                                    );
+                                    amountController.text = formattedRemaining;
                                     setModalState(() {});
                                   },
                                   child: Container(
@@ -313,11 +731,15 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                       vertical: 2.h,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: AppTheme.semanticGreen.withValues(alpha: 0.12),
+                                      color: AppTheme.semanticGreen.withValues(
+                                        alpha: 0.12,
+                                      ),
                                       borderRadius: BorderRadius.circular(6.r),
                                     ),
                                     child: Text(
-                                      l10n.isIndonesian ? 'Bayar Penuh' : 'Pay Full',
+                                      l10n.isIndonesian
+                                          ? 'Bayar Penuh'
+                                          : 'Pay Full',
                                       style: TextStyle(
                                         fontSize: 10.sp,
                                         fontWeight: FontWeight.w700,
@@ -346,6 +768,20 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                 child: TextField(
                                   controller: amountController,
                                   keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    TextInputFormatter.withFunction((oldValue, newValue) {
+                                      if (newValue.text.isEmpty) {
+                                        return newValue;
+                                      }
+                                      final formatted = CurrencyFormatter.format(newValue.text);
+                                      return TextEditingValue(
+                                        text: formatted,
+                                        selection: TextSelection.collapsed(offset: formatted.length),
+                                      );
+                                    }),
+                                  ],
+                                  onChanged: (_) => setModalState(() {}),
                                   cursorColor: isDark
                                       ? AppTheme.semanticGreen
                                       : const Color(0xFF111111),
@@ -368,12 +804,15 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                     hintStyle: TextStyle(
                                       fontSize: 18.sp,
                                       fontWeight: FontWeight.bold,
-                                      color: cs.onSurface.withValues(alpha: 0.3),
+                                      color: cs.onSurface.withValues(
+                                        alpha: 0.3,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                              if (amountController.text.isNotEmpty && amountController.text != '0')
+                              if (amountController.text.isNotEmpty &&
+                                  amountController.text != '0')
                                 GestureDetector(
                                   onTap: () {
                                     amountController.clear();
@@ -382,7 +821,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                   child: Container(
                                     padding: EdgeInsets.all(4.w),
                                     decoration: BoxDecoration(
-                                      color: cs.onSurface.withValues(alpha: 0.06),
+                                      color: cs.onSurface.withValues(
+                                        alpha: 0.06,
+                                      ),
                                       shape: BoxShape.circle,
                                     ),
                                     child: Icon(
@@ -403,7 +844,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                     // 2. Source Wallet Selector Card (Inline Expandable Accordion)
                     Container(
                       decoration: BoxDecoration(
-                        color: isDark ? cs.surfaceContainerLow : const Color(0xFFF9FAFB),
+                        color: isDark
+                            ? cs.surfaceContainerLow
+                            : const Color(0xFFF9FAFB),
                         borderRadius: BorderRadius.circular(14.r),
                         border: Border.all(
                           color: isDark
@@ -448,10 +891,17 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                   SizedBox(width: 10.w),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          l10n.isIndonesian ? 'Sumber Dana' : 'Source Wallet',
+                                          debt.type == 'debt'
+                                              ? (l10n.isIndonesian
+                                                  ? 'Dompet Pembayaran'
+                                                  : 'Payment Wallet')
+                                              : (l10n.isIndonesian
+                                                  ? 'Dompet Penerima'
+                                                  : 'Receiving Wallet'),
                                           style: TextStyle(
                                             fontSize: 10.5.sp,
                                             fontWeight: FontWeight.w500,
@@ -480,7 +930,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                         style: TextStyle(
                                           fontSize: 11.5.sp,
                                           fontWeight: FontWeight.w600,
-                                          color: selectedWallet.currentBalance < 0
+                                          color:
+                                              selectedWallet.currentBalance < 0
                                               ? AppTheme.semanticRed
                                               : cs.onSurfaceVariant,
                                         ),
@@ -533,8 +984,12 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                       decoration: BoxDecoration(
                                         color: isSelected
                                             ? (isDark
-                                                ? AppTheme.semanticGreen.withValues(alpha: 0.1)
-                                                : AppTheme.semanticGreen.withValues(alpha: 0.06))
+                                                  ? AppTheme.semanticGreen
+                                                        .withValues(alpha: 0.1)
+                                                  : AppTheme.semanticGreen
+                                                        .withValues(
+                                                          alpha: 0.06,
+                                                        ))
                                             : Colors.transparent,
                                       ),
                                       child: Row(
@@ -544,7 +999,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                             height: 26.w,
                                             decoration: BoxDecoration(
                                               color: Color(w.iconColor),
-                                              borderRadius: BorderRadius.circular(7.r),
+                                              borderRadius:
+                                                  BorderRadius.circular(7.r),
                                             ),
                                             child: Center(
                                               child: CategoryIcon(
@@ -564,7 +1020,12 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                                     ? FontWeight.bold
                                                     : FontWeight.w500,
                                                 color: isSelected
-                                                    ? (isDark ? AppTheme.semanticGreen : const Color(0xFF111111))
+                                                    ? (isDark
+                                                          ? AppTheme
+                                                                .semanticGreen
+                                                          : const Color(
+                                                              0xFF111111,
+                                                            ))
                                                     : cs.onSurface,
                                               ),
                                               maxLines: 1,
@@ -605,11 +1066,97 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
 
                     SizedBox(height: 10.h),
 
-                    // 3. Note Field Card
+                    // 3. Payment Date Selector Card
                     Container(
-                      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 14.w,
+                        vertical: 10.h,
+                      ),
                       decoration: BoxDecoration(
-                        color: isDark ? cs.surfaceContainerLow : const Color(0xFFF9FAFB),
+                        color: isDark
+                            ? cs.surfaceContainerLow
+                            : const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(14.r),
+                        border: Border.all(
+                          color: isDark
+                              ? cs.outline.withValues(alpha: 0.2)
+                              : const Color(0xFFE5E7EB),
+                          width: 1,
+                        ),
+                      ),
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: selectedPaymentDate,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                          );
+                          if (picked != null) {
+                            setModalState(() {
+                              selectedPaymentDate = picked;
+                            });
+                          }
+                        },
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.calendar_today_rounded,
+                              size: 16.sp,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            SizedBox(width: 10.w),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    l10n.isIndonesian
+                                        ? 'Tanggal Pembayaran'
+                                        : 'Payment Date',
+                                    style: TextStyle(
+                                      fontSize: 10.5.sp,
+                                      fontWeight: FontWeight.w500,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  SizedBox(height: 1.h),
+                                  Text(
+                                    intl.DateFormat(
+                                      'dd MMM yyyy',
+                                      l10n.dateLocaleCode,
+                                    ).format(selectedPaymentDate),
+                                    style: TextStyle(
+                                      fontSize: 13.sp,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.keyboard_arrow_right_rounded,
+                              color: cs.onSurfaceVariant,
+                              size: 18.sp,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    SizedBox(height: 10.h),
+
+                    // 4. Note Field Card
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 14.w,
+                        vertical: 10.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? cs.surfaceContainerLow
+                            : const Color(0xFFF9FAFB),
                         borderRadius: BorderRadius.circular(14.r),
                         border: Border.all(
                           color: isDark
@@ -622,7 +1169,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            l10n.isIndonesian ? 'Catatan (Opsional)' : 'Note (Optional)',
+                            l10n.isIndonesian
+                                ? 'Catatan (Opsional)'
+                                : 'Note (Optional)',
                             style: TextStyle(
                               fontSize: 11.sp,
                               fontWeight: FontWeight.w500,
@@ -635,7 +1184,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                               Icon(
                                 Icons.edit_note_rounded,
                                 size: 18.sp,
-                                color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                                color: cs.onSurfaceVariant.withValues(
+                                  alpha: 0.6,
+                                ),
                               ),
                               SizedBox(width: 8.w),
                               Expanded(
@@ -663,7 +1214,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                                         : 'e.g., 1st installment payment',
                                     hintStyle: TextStyle(
                                       fontSize: 13.sp,
-                                      color: cs.onSurface.withValues(alpha: 0.4),
+                                      color: cs.onSurface.withValues(
+                                        alpha: 0.4,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -682,18 +1235,54 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                       height: 48.h,
                       child: ElevatedButton(
                         onPressed: () async {
-                          final amount = double.tryParse(amountController.text.replaceAll('.', '').replaceAll(',', ''));
+                          final amount = double.tryParse(
+                            amountController.text
+                                .replaceAll('.', '')
+                                .replaceAll(',', ''),
+                          );
                           if (amount == null || amount <= 0) return;
 
-                          await _cubit.addPayment(
-                            debtId: widget.debt.id,
-                            walletId: selectedWallet.id,
-                            amount: amount,
-                            paymentDate: DateTime.now(),
-                            note: noteController.text.trim().isNotEmpty
-                                ? noteController.text.trim()
-                                : (l10n.isIndonesian ? 'Pembayaran' : 'Payment'),
-                          );
+                          if (isEditing) {
+                            await _cubit.updatePayment(
+                              paymentId: paymentToEdit.id,
+                              walletId: selectedWallet.id,
+                              amount: amount,
+                              paymentDate: selectedPaymentDate,
+                              note: noteController.text.trim().isNotEmpty
+                                  ? noteController.text.trim()
+                                  : (l10n.isIndonesian
+                                        ? 'Pembayaran'
+                                        : 'Payment'),
+                            );
+                            if (context.mounted) {
+                              SakuToast.showSuccess(
+                                context,
+                                l10n.isIndonesian
+                                    ? 'Pembayaran berhasil diperbarui'
+                                    : 'Payment updated successfully',
+                              );
+                            }
+                          } else {
+                            await _cubit.addPayment(
+                              debtId: widget.debt.id,
+                              walletId: selectedWallet.id,
+                              amount: amount,
+                              paymentDate: selectedPaymentDate,
+                              note: noteController.text.trim().isNotEmpty
+                                  ? noteController.text.trim()
+                                  : (l10n.isIndonesian
+                                        ? 'Pembayaran'
+                                        : 'Payment'),
+                            );
+                            if (context.mounted) {
+                              SakuToast.showSuccess(
+                                context,
+                                l10n.isIndonesian
+                                    ? 'Pembayaran berhasil dicatat'
+                                    : 'Payment recorded successfully',
+                              );
+                            }
+                          }
 
                           if (context.mounted) Navigator.pop(context);
                           _loadData(); // Refresh history
@@ -731,7 +1320,10 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final debt = _debt ?? widget.debt;
-    final remaining = debt.totalAmount - debt.paidAmount;
+    final remaining = (debt.totalAmount - debt.paidAmount).clamp(
+      0.0,
+      double.infinity,
+    );
     final percentPaid = debt.totalAmount > 0
         ? (debt.paidAmount / debt.totalAmount).clamp(0.0, 1.0)
         : 0.0;
@@ -763,6 +1355,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
       }
     }
 
+    final displayName = _person?.name ?? widget.personName;
+
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
@@ -789,12 +1383,21 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: Icon(
+              Icons.edit_outlined,
+              color: Theme.of(context).colorScheme.onSurface,
+              size: 20.sp,
+            ),
+            tooltip: l10n.isIndonesian ? 'Edit' : 'Edit',
+            onPressed: _handleEdit,
+          ),
+          SizedBox(width: 4.w),
+        ],
       ),
       body: SingleChildScrollView(
-        padding: EdgeInsets.symmetric(
-          horizontal: 16.w,
-          vertical: 8.h,
-        ),
+        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -811,16 +1414,16 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                         height: 48.w,
                         decoration: BoxDecoration(
                           color: _getAvatarBackgroundColor(
-                            widget.personName,
+                            displayName,
                           ).withValues(alpha: 0.15),
                           shape: BoxShape.circle,
                         ),
                         child: Center(
                           child: Text(
-                            _getInitials(widget.personName),
+                            _getInitials(displayName),
                             style: TextStyle(
                               color: _getAvatarBackgroundColor(
-                                widget.personName,
+                                displayName,
                               ),
                               fontWeight: FontWeight.w700,
                               fontSize: 16.sp,
@@ -834,7 +1437,7 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              widget.personName,
+                              displayName,
                               style: TextStyle(
                                 fontSize: 15.5.sp,
                                 fontWeight: FontWeight.w600,
@@ -868,7 +1471,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                   SizedBox(height: 12.h),
                   Divider(
                     height: 1,
-                    color: Theme.of(context).dividerColor.withValues(alpha: 0.08),
+                    color: Theme.of(
+                      context,
+                    ).dividerColor.withValues(alpha: 0.08),
                   ),
                   SizedBox(height: 12.h),
                   Row(
@@ -878,10 +1483,14 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            l10n.isIndonesian ? 'Sisa Tagihan' : 'Remaining Balance',
+                            l10n.isIndonesian
+                                ? 'Sisa Tagihan'
+                                : 'Remaining Balance',
                             style: TextStyle(
                               fontSize: 11.sp,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
                             ),
                           ),
                           SizedBox(height: 2.h),
@@ -902,7 +1511,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                             l10n.isIndonesian ? 'Total' : 'Total',
                             style: TextStyle(
                               fontSize: 11.sp,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
                             ),
                           ),
                           SizedBox(height: 2.h),
@@ -911,7 +1522,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                             style: TextStyle(
                               fontSize: 13.5.sp,
                               fontWeight: FontWeight.w600,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -935,7 +1548,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        l10n.isIndonesian ? 'Status Pelunasan' : 'Payment Status',
+                        l10n.isIndonesian
+                            ? 'Status Pelunasan'
+                            : 'Payment Status',
                         style: TextStyle(
                           fontSize: 11.5.sp,
                           fontWeight: FontWeight.w600,
@@ -955,13 +1570,14 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                           decoration: BoxDecoration(
                             color: percentPaid >= 1.0
                                 ? const Color(0xFFFFFBEB)
-                                : AppTheme.semanticGreen.withValues(
-                                    alpha: 0.1,
-                                  ),
+                                : AppTheme.semanticGreen.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(10.r),
                             border: percentPaid >= 1.0
                                 ? Border.all(color: Colors.orange, width: 0.8)
-                                : Border.all(color: AppTheme.semanticGreen, width: 0.8),
+                                : Border.all(
+                                    color: AppTheme.semanticGreen,
+                                    width: 0.8,
+                                  ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1000,7 +1616,10 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                     child: LinearProgressIndicator(
                       value: percentPaid,
                       minHeight: 6.h,
-                      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.5),
                       valueColor: const AlwaysStoppedAnimation<Color>(
                         AppTheme.semanticGreen,
                       ),
@@ -1048,12 +1667,17 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                       onTap: _handleCall,
                       borderRadius: BorderRadius.circular(14.r),
                       child: Container(
-                        padding: EdgeInsets.symmetric(vertical: 10.h, horizontal: 12.w),
+                        padding: EdgeInsets.symmetric(
+                          vertical: 10.h,
+                          horizontal: 12.w,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.semanticGreen.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(14.r),
                           border: Border.all(
-                            color: AppTheme.semanticGreen.withValues(alpha: 0.25),
+                            color: AppTheme.semanticGreen.withValues(
+                              alpha: 0.25,
+                            ),
                             width: 1,
                           ),
                         ),
@@ -1063,7 +1687,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                             Container(
                               padding: EdgeInsets.all(6.w),
                               decoration: BoxDecoration(
-                                color: AppTheme.semanticGreen.withValues(alpha: 0.15),
+                                color: AppTheme.semanticGreen.withValues(
+                                  alpha: 0.15,
+                                ),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
@@ -1097,7 +1723,10 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                       onTap: _handleDelete,
                       borderRadius: BorderRadius.circular(14.r),
                       child: Container(
-                        padding: EdgeInsets.symmetric(vertical: 10.h, horizontal: 12.w),
+                        padding: EdgeInsets.symmetric(
+                          vertical: 10.h,
+                          horizontal: 12.w,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.semanticRed.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(14.r),
@@ -1112,7 +1741,9 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                             Container(
                               padding: EdgeInsets.all(6.w),
                               decoration: BoxDecoration(
-                                color: AppTheme.semanticRed.withValues(alpha: 0.15),
+                                color: AppTheme.semanticRed.withValues(
+                                  alpha: 0.15,
+                                ),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
@@ -1166,12 +1797,17 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                         width: 44.w,
                         height: 44.w,
                         decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest
+                              .withValues(alpha: 0.5),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           Icons.receipt_long_outlined,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
                           size: 22.sp,
                         ),
                       ),
@@ -1204,14 +1840,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
             else
               ..._payments.map(
                 (payment) => _buildHistoryItem(
-                  title: payment.note ??
-                      (l10n.isIndonesian ? 'Pembayaran' : 'Payment'),
-                  date: intl.DateFormat(
-                    'dd MMM yyyy',
-                    l10n.dateLocaleCode,
-                  ).format(payment.paymentDate),
-                  amount: '+Rp ${_formatPrice(payment.amount)}',
-                  isSuccess: true,
+                  payment: payment,
+                  walletName: _walletMap[payment.walletId]?.name,
                 ),
               ),
           ],
@@ -1237,7 +1867,8 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                   child: ElevatedButton(
                     onPressed: _showPaymentDialog,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Theme.of(context).brightness == Brightness.dark
+                      backgroundColor:
+                          Theme.of(context).brightness == Brightness.dark
                           ? AppTheme.semanticGreen
                           : const Color(0xFF111111),
                       shape: RoundedRectangleBorder(
@@ -1262,31 +1893,36 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
   }
 
   Widget _buildHistoryItem({
-    required String title,
-    required String date,
-    required String amount,
-    bool isSuccess = false,
+    required DebtPayment payment,
+    String? walletName,
   }) {
+    final l10n = AppLocalizations.of(context);
+    final title = (payment.note != null && payment.note!.trim().isNotEmpty)
+        ? payment.note!
+        : (l10n.isIndonesian ? 'Pembayaran' : 'Payment');
+    final date = intl.DateFormat(
+      'dd MMM yyyy',
+      l10n.dateLocaleCode,
+    ).format(payment.paymentDate);
+
     return SakuCard(
       margin: EdgeInsets.only(bottom: 8.h),
-      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      borderRadius: 16.r,
+      onTap: () => _showPaymentOptionsModal(payment),
       child: Row(
         children: [
           Container(
-            width: 36.w,
-            height: 36.w,
+            width: 38.w,
+            height: 38.w,
             decoration: BoxDecoration(
-              color: isSuccess
-                  ? const Color(0xFFECFDF5)
-                  : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              color: const Color(0xFFECFDF5),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              isSuccess ? Icons.check_circle : Icons.payments_outlined,
-              color: isSuccess
-                  ? AppTheme.semanticGreen
-                  : Theme.of(context).colorScheme.onSurfaceVariant,
-              size: 18.sp,
+              Icons.check_circle_rounded,
+              color: AppTheme.semanticGreen,
+              size: 20.sp,
             ),
           ),
           SizedBox(width: 12.w),
@@ -1302,24 +1938,78 @@ class _DebtDetailPageState extends State<DebtDetailPage> {
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
-                SizedBox(height: 2.h),
-                Text(
-                  date,
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                SizedBox(height: 3.h),
+                Row(
+                  children: [
+                    Text(
+                      date,
+                      style: TextStyle(
+                        fontSize: 11.sp,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (walletName != null) ...[
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 5.w),
+                        child: Text(
+                          '•',
+                          style: TextStyle(
+                            fontSize: 10.sp,
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          walletName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            fontWeight: FontWeight.w500,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
           ),
-          Text(
-            amount,
-            style: TextStyle(
-              fontSize: 13.5.sp,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.semanticGreen,
-            ),
+          SizedBox(width: 8.w),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '+Rp ${_formatPrice(payment.amount)}',
+                style: TextStyle(
+                  fontSize: 13.5.sp,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.semanticGreen,
+                ),
+              ),
+              SizedBox(height: 2.h),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l10n.isIndonesian ? 'Kelola' : 'Manage',
+                    style: TextStyle(
+                      fontSize: 10.sp,
+                      fontWeight: FontWeight.w500,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 13.sp,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ],
+              ),
+            ],
           ),
         ],
       ),

@@ -4,9 +4,11 @@ import 'package:drift/drift.dart' hide Column;
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/presentation/components/category_icon.dart';
+import '../../../../core/presentation/components/editable_amount_field.dart';
 import '../../../../core/presentation/components/saku_card.dart';
 import '../../../../core/presentation/components/saku_toast.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_input_helper.dart';
 import '../../../../data/local/database/app_database.dart';
 import '../../../../core/injection.dart';
 import '../components/custom_numpad.dart';
@@ -23,7 +25,8 @@ class TransferPage extends StatefulWidget {
 }
 
 class _TransferPageState extends State<TransferPage> {
-  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _amountController =
+      TextEditingController(text: '0');
   final TextEditingController _adminFeeController = TextEditingController();
   final TextEditingController _noteController = TextEditingController();
   bool _isCustomAdminFee = false;
@@ -78,52 +81,60 @@ class _TransferPageState extends State<TransferPage> {
 
   void _onNumpadKeyPressed(String value) {
     if (_numpadTarget == TransferNumpadTarget.amount) {
-      final currentRaw = CurrencyFormatter.parse(_amountController.text);
-      String newRaw;
-      if (currentRaw.isEmpty || currentRaw == '0') {
-        newRaw = value == '000' ? '0' : value;
-      } else {
-        newRaw = currentRaw + value;
-      }
+      final res = CurrencyInputHelper.insertKey(
+        currentText: _amountController.text,
+        selection: _amountController.selection,
+        key: value,
+      );
       setState(() {
-        _amountController.text = CurrencyFormatter.format(newRaw);
+        _amountController.value = TextEditingValue(
+          text: res.formattedText,
+          selection: TextSelection.collapsed(offset: res.cursorOffset),
+        );
       });
     } else if (_numpadTarget == TransferNumpadTarget.adminFee) {
-      final currentRaw = CurrencyFormatter.parse(_adminFeeController.text);
-      String newRaw;
-      if (currentRaw.isEmpty || currentRaw == '0') {
-        newRaw = value == '000' ? '0' : value;
-      } else {
-        newRaw = currentRaw + value;
-      }
+      final res = CurrencyInputHelper.insertKey(
+        currentText: _adminFeeController.text.isEmpty ? '0' : _adminFeeController.text,
+        selection: _adminFeeController.selection,
+        key: value,
+      );
       setState(() {
-        _adminFeeController.text = CurrencyFormatter.format(newRaw);
+        _adminFeeController.value = TextEditingValue(
+          text: res.formattedText,
+          selection: TextSelection.collapsed(offset: res.cursorOffset),
+        );
       });
     }
   }
 
   void _onNumpadDelete() {
     if (_numpadTarget == TransferNumpadTarget.amount) {
-      final currentRaw = CurrencyFormatter.parse(_amountController.text);
-      if (currentRaw.isNotEmpty) {
-        final newRaw = currentRaw.substring(0, currentRaw.length - 1);
-        setState(() {
-          _amountController.text =
-              newRaw.isEmpty ? '0' : CurrencyFormatter.format(newRaw);
-        });
-      }
+      final res = CurrencyInputHelper.deleteKey(
+        currentText: _amountController.text,
+        selection: _amountController.selection,
+      );
+      setState(() {
+        _amountController.value = TextEditingValue(
+          text: res.formattedText,
+          selection: TextSelection.collapsed(offset: res.cursorOffset),
+        );
+      });
     } else if (_numpadTarget == TransferNumpadTarget.adminFee) {
-      final currentRaw = CurrencyFormatter.parse(_adminFeeController.text);
-      if (currentRaw.isNotEmpty) {
-        final newRaw = currentRaw.substring(0, currentRaw.length - 1);
-        setState(() {
-          _adminFeeController.text =
-              newRaw.isEmpty ? '' : CurrencyFormatter.format(newRaw);
-          if (_adminFeeController.text.isEmpty) {
-            _isCustomAdminFee = false;
-          }
-        });
-      }
+      final res = CurrencyInputHelper.deleteKey(
+        currentText: _adminFeeController.text.isEmpty ? '0' : _adminFeeController.text,
+        selection: _adminFeeController.selection,
+      );
+      setState(() {
+        _adminFeeController.value = TextEditingValue(
+          text: res.formattedText == '0' ? '' : res.formattedText,
+          selection: TextSelection.collapsed(
+            offset: res.formattedText == '0' ? 0 : res.cursorOffset,
+          ),
+        );
+        if (_adminFeeController.text.isEmpty) {
+          _isCustomAdminFee = false;
+        }
+      });
     }
   }
 
@@ -309,101 +320,101 @@ class _TransferPageState extends State<TransferPage> {
           ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35)
         : const Color(0xFFF5F7FA);
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
       curve: Curves.easeInOut,
-      height: isOpen ? (widget.wallets.length * 56.0.h).clamp(0, 200.h) : 0,
-      child: Container(
-        margin: EdgeInsets.fromLTRB(10.w, 4.h, 10.w, 6.h),
-        decoration: BoxDecoration(
-          color: listBgColor,
-          borderRadius: BorderRadius.circular(12.r),
-          border: Border.all(
-            color: Theme.of(
-              context,
-            ).colorScheme.outlineVariant.withValues(alpha: 0.45),
-            width: 1,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: SingleChildScrollView(
-          child: Column(
-            children: widget.wallets.map((wallet) {
-              final isSelected = selectedWallet?.id == wallet.id;
-              return Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => onSelect(wallet),
-                  child: Container(
-                    color: isSelected
-                        ? (isDark
-                              ? Colors.white.withValues(alpha: 0.05)
-                              : Colors.black.withValues(alpha: 0.03))
-                        : Colors.transparent,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 12.w,
-                      vertical: 9.h,
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 34.w,
-                          height: 34.w,
-                          decoration: BoxDecoration(
-                            color: Color(
-                              wallet.iconColor,
-                            ).withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(9.r),
-                          ),
-                          alignment: Alignment.center,
-                          child: CategoryIcon(
-                            iconName: wallet.icon,
-                            color: Color(wallet.iconColor),
-                            size: 17.sp,
-                          ),
-                        ),
-                        SizedBox(width: 10.w),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                wallet.name,
-                                style: TextStyle(
-                                  fontSize: 12.sp,
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurface,
-                                ),
-                              ),
-                              SizedBox(height: 1.h),
-                              Text(
-                                'Rp ${CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0))}',
-                                style: TextStyle(
-                                  fontSize: 11.sp,
-                                  color: AppTheme.lightTextSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (isSelected)
-                          Icon(
-                            Icons.check_circle,
-                            color: AppTheme.primaryBlue,
-                            size: 17.sp,
-                          ),
-                      ],
-                    ),
-                  ),
+      alignment: Alignment.topCenter,
+      child: isOpen
+          ? Container(
+              margin: EdgeInsets.fromLTRB(10.w, 4.h, 10.w, 6.h),
+              decoration: BoxDecoration(
+                color: listBgColor,
+                borderRadius: BorderRadius.circular(12.r),
+                border: Border.all(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.outlineVariant.withValues(alpha: 0.45),
+                  width: 1,
                 ),
-              );
-            }).toList(),
-          ),
-        ),
-      ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: widget.wallets.map((wallet) {
+                  final isSelected = selectedWallet?.id == wallet.id;
+                  return Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => onSelect(wallet),
+                      child: Container(
+                        color: isSelected
+                            ? (isDark
+                                  ? Colors.white.withValues(alpha: 0.05)
+                                  : Colors.black.withValues(alpha: 0.03))
+                            : Colors.transparent,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12.w,
+                          vertical: 9.h,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 34.w,
+                              height: 34.w,
+                              decoration: BoxDecoration(
+                                color: Color(
+                                  wallet.iconColor,
+                                ).withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(9.r),
+                              ),
+                              alignment: Alignment.center,
+                              child: CategoryIcon(
+                                iconName: wallet.icon,
+                                color: Color(wallet.iconColor),
+                                size: 17.sp,
+                              ),
+                            ),
+                            SizedBox(width: 10.w),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    wallet.name,
+                                    style: TextStyle(
+                                      fontSize: 12.sp,
+                                      fontWeight: FontWeight.w600,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurface,
+                                    ),
+                                  ),
+                                  SizedBox(height: 1.h),
+                                  Text(
+                                    'Rp ${CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0))}',
+                                    style: TextStyle(
+                                      fontSize: 11.sp,
+                                      color: AppTheme.lightTextSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isSelected)
+                              Icon(
+                                Icons.check_circle,
+                                color: AppTheme.primaryBlue,
+                                size: 17.sp,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            )
+          : const SizedBox.shrink(),
     );
   }
 
@@ -811,66 +822,6 @@ class _TransferPageState extends State<TransferPage> {
                         key: _amountKey,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    l10n.transferAmountLabel,
-                                    style: TextStyle(
-                                      color: AppTheme.lightTextSecondary,
-                                      fontSize: 11.sp,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  SizedBox(width: 4.w),
-                                  Icon(
-                                    _numpadTarget == TransferNumpadTarget.amount
-                                        ? Icons.keyboard_arrow_down_rounded
-                                        : Icons.edit_note_rounded,
-                                    size: 15.sp,
-                                    color: AppTheme.lightTextSecondary,
-                                  ),
-                                ],
-                              ),
-                              GestureDetector(
-                                onTap: () {
-                                  _noteFocusNode.unfocus();
-                                  FocusScope.of(context).unfocus();
-                                  if (sourceWallet != null) {
-                                    final balance =
-                                        sourceWallet!.currentBalance;
-                                    setState(() {
-                                      _amountController.text =
-                                          CurrencyFormatter.format(
-                                            balance.toStringAsFixed(0),
-                                          );
-                                    });
-                                  }
-                                },
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 8.w,
-                                    vertical: 3.h,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFF0F0),
-                                    borderRadius: BorderRadius.circular(6.r),
-                                  ),
-                                  child: Text(
-                                    'MAX',
-                                    style: TextStyle(
-                                      color: AppTheme.semanticRed,
-                                      fontSize: 10.sp,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: 4.h),
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
@@ -883,59 +834,128 @@ class _TransferPageState extends State<TransferPage> {
                                         : TransferNumpadTarget.amount;
                               });
                             },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: EdgeInsets.symmetric(
-                                vertical: 4.h,
-                                horizontal: 6.w,
-                              ),
-                              decoration: BoxDecoration(
-                                color:
-                                    _numpadTarget == TransferNumpadTarget.amount
-                                        ? AppTheme.primaryBlue.withValues(
-                                          alpha: 0.06,
-                                        )
-                                        : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8.r),
-                                border: Border.all(
-                                  color:
-                                      _numpadTarget ==
-                                              TransferNumpadTarget.amount
-                                          ? AppTheme.primaryBlue.withValues(
-                                            alpha: 0.25,
-                                          )
-                                          : Colors.transparent,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    'Rp ',
-                                    style: TextStyle(
-                                      fontSize: 20.sp,
-                                      fontWeight: FontWeight.bold,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurface,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      _amountController.text.isEmpty
-                                          ? '0'
-                                          : _amountController.text,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      l10n.transferAmountLabel,
                                       style: TextStyle(
-                                        fontSize: 20.sp,
+                                        color: AppTheme.lightTextSecondary,
+                                        fontSize: 11.sp,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    SizedBox(width: 4.w),
+                                    Icon(
+                                      _numpadTarget == TransferNumpadTarget.amount
+                                          ? Icons.keyboard_arrow_down_rounded
+                                          : Icons.edit_note_rounded,
+                                      size: 15.sp,
+                                      color: AppTheme.lightTextSecondary,
+                                    ),
+                                  ],
+                                ),
+                                GestureDetector(
+                                  onTap: () {
+                                    _noteFocusNode.unfocus();
+                                    FocusScope.of(context).unfocus();
+                                    if (sourceWallet != null) {
+                                      final balance =
+                                          sourceWallet!.currentBalance;
+                                      setState(() {
+                                        _amountController.text =
+                                            CurrencyFormatter.format(
+                                              balance.toStringAsFixed(0),
+                                            );
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 8.w,
+                                      vertical: 3.h,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFF0F0),
+                                      borderRadius: BorderRadius.circular(6.r),
+                                    ),
+                                    child: Text(
+                                      'MAX',
+                                      style: TextStyle(
+                                        color: AppTheme.semanticRed,
+                                        fontSize: 10.sp,
                                         fontWeight: FontWeight.bold,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurface,
                                       ),
                                     ),
                                   ),
-                                ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(height: 4.h),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              _noteFocusNode.unfocus();
+                              FocusScope.of(context).unfocus();
+                              if (_numpadTarget != TransferNumpadTarget.amount) {
+                                setState(() {
+                                  _numpadTarget = TransferNumpadTarget.amount;
+                                });
+                              }
+                            },
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: 4.h,
+                                    horizontal: 6.w,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        _numpadTarget == TransferNumpadTarget.amount
+                                            ? AppTheme.primaryBlue.withValues(
+                                              alpha: 0.06,
+                                            )
+                                            : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(8.r),
+                                    border: Border.all(
+                                      color:
+                                          _numpadTarget ==
+                                                  TransferNumpadTarget.amount
+                                              ? AppTheme.primaryBlue.withValues(
+                                                alpha: 0.25,
+                                              )
+                                              : Colors.transparent,
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: EditableAmountField(
+                                    controller: _amountController,
+                                    fontSize: 20.sp,
+                                    prefixFontSize: 16.sp,
+                                    onTap: () {
+                                      _noteFocusNode.unfocus();
+                                      FocusScope.of(context).unfocus();
+                                      setState(() {
+                                        _numpadTarget = TransferNumpadTarget.amount;
+                                      });
+                                    },
+                                    onClear: () {
+                                      setState(() {
+                                        _amountController.value = const TextEditingValue(
+                                          text: '0',
+                                          selection: TextSelection.collapsed(offset: 1),
+                                        );
+                                      });
+                                    },
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1062,74 +1082,68 @@ class _TransferPageState extends State<TransferPage> {
                                     onTap: () {
                                       _noteFocusNode.unfocus();
                                       FocusScope.of(context).unfocus();
-                                      setState(() {
-                                        _numpadTarget =
-                                            _numpadTarget ==
-                                                    TransferNumpadTarget
-                                                        .adminFee
-                                                ? TransferNumpadTarget.none
-                                                : TransferNumpadTarget.adminFee;
-                                      });
+                                      if (_numpadTarget !=
+                                          TransferNumpadTarget.adminFee) {
+                                        setState(() {
+                                          _numpadTarget =
+                                              TransferNumpadTarget.adminFee;
+                                        });
+                                      }
                                     },
-                                    child: AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 200,
-                                      ),
-                                      padding: EdgeInsets.symmetric(
-                                        vertical: 4.h,
-                                        horizontal: 6.w,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            _numpadTarget ==
-                                                    TransferNumpadTarget
-                                                        .adminFee
-                                                ? AppTheme.primaryBlue
-                                                    .withValues(alpha: 0.06)
-                                                : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(
-                                          8.r,
-                                        ),
-                                        border: Border.all(
-                                          color:
-                                              _numpadTarget ==
-                                                      TransferNumpadTarget
-                                                          .adminFee
-                                                  ? AppTheme.primaryBlue
-                                                      .withValues(alpha: 0.25)
-                                                  : Colors.transparent,
-                                          width: 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            'Rp ',
-                                            style: TextStyle(
-                                              fontSize: 15.sp,
-                                              fontWeight: FontWeight.bold,
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.onSurface,
+                                    child: SizedBox(
+                                      width: double.infinity,
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 200,
+                                          ),
+                                          padding: EdgeInsets.symmetric(
+                                            vertical: 4.h,
+                                            horizontal: 6.w,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color:
+                                                _numpadTarget ==
+                                                        TransferNumpadTarget
+                                                            .adminFee
+                                                    ? AppTheme.primaryBlue
+                                                        .withValues(alpha: 0.06)
+                                                    : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(
+                                              8.r,
+                                            ),
+                                            border: Border.all(
+                                              color:
+                                                  _numpadTarget ==
+                                                          TransferNumpadTarget
+                                                              .adminFee
+                                                      ? AppTheme.primaryBlue
+                                                          .withValues(alpha: 0.25)
+                                                      : Colors.transparent,
+                                              width: 1,
                                             ),
                                           ),
-                                          Expanded(
-                                            child: Text(
-                                              _adminFeeController.text.isEmpty
-                                                  ? '0'
-                                                  : _adminFeeController.text,
-                                              style: TextStyle(
-                                                fontSize: 15.sp,
-                                                fontWeight: FontWeight.bold,
-                                                color: Theme.of(
-                                                  context,
-                                                ).colorScheme.onSurface,
-                                              ),
-                                            ),
+                                          child: EditableAmountField(
+                                            controller: _adminFeeController,
+                                            fontSize: 15.sp,
+                                            prefixFontSize: 13.sp,
+                                            onTap: () {
+                                              _noteFocusNode.unfocus();
+                                              FocusScope.of(context).unfocus();
+                                              setState(() {
+                                                _numpadTarget =
+                                                    TransferNumpadTarget.adminFee;
+                                              });
+                                            },
+                                            onClear: () {
+                                              setState(() {
+                                                _adminFeeController.clear();
+                                                _isCustomAdminFee = false;
+                                              });
+                                            },
                                           ),
-                                        ],
+                                        ),
                                       ),
                                     ),
                                   ),

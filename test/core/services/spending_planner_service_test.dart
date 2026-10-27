@@ -149,7 +149,7 @@ void main() {
       expect(result.timelineEvents.length, greaterThanOrEqualTo(4));
     });
 
-    test('3. Hari-H Target (shortestDays == 0)', () {
+    test('3. Hari-H Repeat Target rolls over to next month cycle', () {
       final today = DateTime(2026, 10, 27);
       final targets = [
         FinancialTarget(
@@ -157,6 +157,32 @@ void main() {
           title: 'Gajian Pokok',
           type: FinancialTargetType.repeat,
           dayOfMonth: 27,
+          isPrimaryAnchor: true,
+          isEnabled: true,
+          createdAt: today,
+        ),
+      ];
+
+      final result = SpendingPlannerService.calculateRunway(
+        targets,
+        620000.0,
+        currentDate: today,
+      );
+
+      // On 27 Oct, repeat target rolls over to 27 Nov (31 days)
+      expect(result.daysRemaining, 31);
+      expect(result.dailyAllowance, 20000.0);
+      expect(result.adviceMessage, contains('Hari ini gajian tiba!'));
+    });
+
+    test('3b. Hari-H Once Target marks reachedToday (shortestDays == 0)', () {
+      final today = DateTime(2026, 10, 27);
+      final targets = [
+        FinancialTarget(
+          id: 'bonus_once',
+          title: 'Bonus Proyek',
+          type: FinancialTargetType.once,
+          specificDate: today,
           isPrimaryAnchor: true,
           isEnabled: true,
           createdAt: today,

@@ -884,24 +884,24 @@ class SmartTransactionParser {
     return name;
   }
 
-  /// Mendeteksi apakah teks merupakan struk / bukti pembayaran digital (BNI, BCA, BRI, Mandiri, QRIS, E-Wallet, dll.)
+  /// Mendeteksi apakah teks merupakan struk / bukti pembayaran digital (BNI, BCA, BRI, Mandiri, Jago, QRIS, E-Wallet, dll.)
   bool _isBankingReceipt(String text) {
     final lower = text.toLowerCase();
 
-    // 1. Indikator kuat bukti / struk transaksi perbankan / QRIS
+    // 1. Indikator kuat bukti / struk transaksi perbankan / QRIS (Bilingual: ID & EN)
     final hasReceiptHeader = RegExp(
-      r'\b(?:pembayaran\s+qris|qris\s+berhasil|transaksi\s+berhasil|transfer\s+berhasil|pembayaran\s+berhasil|bukti\s+transaksi|bukti\s+transfer|bukti\s+pembayaran|sumber\s+dana|rekening\s+sumber|rincian\s+transfer|resi\s+transfer|ref\s*id|nomor\s+referensi|no\.?\s*referensi|id\s+transaksi|merchant\s+name|nama\s+merchant|kode\s+transaksi)\b',
+      r'\b(?:pembayaran\s+qris|qris\s+berhasil|transaksi\s+berhasil|transfer\s+berhasil|pembayaran\s+berhasil|kirim\s+uang\s+berhasil|bukti\s+transaksi|bukti\s+transfer|bukti\s+pembayaran|sumber\s+dana|rekening\s+sumber|rincian\s+transfer|resi\s+transfer|ref\s*id|nomor\s+referensi|no\.?\s*referensi|id\s+transaksi|merchant\s+name|nama\s+merchant|kode\s+transaksi|transaction\s+id|account\s+source|proof\s+of\s+transaction|sending\s+money\s+success|sending\s+money|share\s+receipt|see\s+details|tanya\s+jago|this\s+receipt\s+is\s+legitimate|rekening\s+tujuan|bank\s+tujuan|tujuan\s+transfer|transaction\s+success(?:ful)?|transfer\s+success(?:ful)?|payment\s+success(?:ful)?)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
     // 2. Kombinasi nama aplikasi perbankan / e-wallet + status berhasil / nominal
     final hasBankOrProduct = RegExp(
-      r'\b(?:qris|taplus|taplus\s+muda|taplus\s+bisnis|tahapan|britama|simpedes|livin|wondr|brimo|bca\s+mobile|bni\s+mobile|byond|gopay|ovo|dana|shopeepay|spay|linkaja|seabank|jenius)\b',
+      r'\b(?:qris|taplus|taplus\s+muda|taplus\s+bisnis|tahapan|tahapan\s+bca|tahapan\s+xpresi|britama|simpedes|livin|wondr|brimo|bca\s+mobile|bni\s+mobile|byond|jago|bank\s+jago|jago\s+syariah|kantong\s+jago|gopay|ovo|dana|shopeepay|spay|linkaja|seabank|jenius|bca|bni|bri|mandiri|bsi|cimb|blu)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
     final hasSuccessStatus = RegExp(
-      r'\b(?:berhasil|sukses|success|successful|selesai|terkirim|lunas)\b',
+      r'\b(?:berhasil|sukses|success|successful|selesai|terkirim|lunas|done|completed)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
@@ -919,7 +919,7 @@ class SmartTransactionParser {
 
     // Deteksi apakah ini transfer antar bank / rekening vs belanja / QRIS
     final isTransfer = RegExp(
-      r'\b(?:transfer\s+berhasil|bukti\s+transfer|rincian\s+transfer|resi\s+transfer|tujuan\s+transfer|rekening\s+tujuan|bank\s+tujuan)\b',
+      r'\b(?:transfer\s+berhasil|bukti\s+transfer|rincian\s+transfer|resi\s+transfer|tujuan\s+transfer|rekening\s+tujuan|bank\s+tujuan|sending\s+money|send\s+money|kirim\s+uang|account\s+source)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
@@ -949,11 +949,11 @@ class SmartTransactionParser {
     );
   }
 
-  /// Ekstraksi nominal utama dari struk pembayaran
+  /// Ekstraksi nominal utama dari struk pembayaran dengan proteksi nomor rekening / ID
   double? _extractReceiptAmount(String text) {
-    // 1. Cari nominal dengan format "Rp7.000" atau "Rp 7.000"
-    final rpMatches = RegExp(r'Rp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)', caseSensitive: false).allMatches(text);
-    for (final m in rpMatches) {
+    // 1. Prioritas Utama: Cari nominal dengan format "Rp17.000" atau "Rp 17.000" dengan pemisah ribuan bertitik
+    final dottedRpMatches = RegExp(r'Rp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?)', caseSensitive: false).allMatches(text);
+    for (final m in dottedRpMatches) {
       final clean = m.group(1)!.replaceAll('.', '').replaceAll(',', '.');
       final val = double.tryParse(clean);
       if (val != null && val > 0 && val < 10000000000) {
@@ -961,19 +961,45 @@ class SmartTransactionParser {
       }
     }
 
-    // 2. Format baris Total / Nominal / Jumlah
+    // 2. Format baris Total / Nominal / Jumlah / Amount dengan titik ribuan atau angka wajar
     final labelMatch = RegExp(
-      r'(?:total\s+(?:pembayaran|bayar|transaksi)|nominal|jumlah\s+(?:transfer|pembayaran)|total)\s*[:=]?\s*(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)',
+      r'(?:total\s+(?:pembayaran|bayar|transaksi)|nominal|jumlah\s+(?:transfer|pembayaran)|total|amount|transfer\s+amount)\s*[:=]?\s*(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)',
       caseSensitive: false,
     ).firstMatch(text);
     if (labelMatch != null) {
       final clean = labelMatch.group(1)!.replaceAll('.', '').replaceAll(',', '.');
       final val = double.tryParse(clean);
-      if (val != null && val > 0) return val;
+      // Validasi agar bukan nomor rekening (rekening biasanya >= 10 digit tanpa titik)
+      if (val != null && val > 0 && (clean.length <= 9 || labelMatch.group(1)!.contains('.'))) {
+        return val;
+      }
     }
 
-    // 3. Fallback ke general amount extractor
-    return _extractAmount(text);
+    // 3. Cari Rp angka polos (maksimal 9 digit agar tidak menangkap nomor rekening/telepon)
+    final plainRpMatches = RegExp(r'Rp\.?\s*(\d{3,9})\b', caseSensitive: false).allMatches(text);
+    for (final m in plainRpMatches) {
+      final val = double.tryParse(m.group(1)!);
+      if (val != null && val > 0) {
+        return val;
+      }
+    }
+
+    // 4. Fallback ke format ribuan bertitik tanpa Rp jika ada (misal: "17.000")
+    final dottedNoRp = RegExp(r'\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?)\b').allMatches(text);
+    for (final m in dottedNoRp) {
+      final clean = m.group(1)!.replaceAll('.', '').replaceAll(',', '.');
+      final val = double.tryParse(clean);
+      if (val != null && val >= 100 && val < 10000000000) {
+        return val;
+      }
+    }
+
+    // 5. Fallback ke general amount extractor dengan proteksi nomor rekening (>9 digit)
+    final fallback = _extractAmount(text);
+    if (fallback != null && fallback < 1000000000) {
+      return fallback;
+    }
+    return null;
   }
 
   /// Ekstraksi wallet asal jika kalimat transfer tidak memiliki pola regex langsung
@@ -1421,9 +1447,9 @@ class SmartTransactionParser {
       }
     }
 
-    // 15. Format Tanggal Teks: "14 September 2026", "tanggal 14 Sep", "14 September"
+    // 15. Format Tanggal Teks: "14 September 2026", "tanggal 14 Sep", "14 September", "Monday, 5 October 2026"
     final textDateMatch = RegExp(
-      r'\b(?:tanggal|tgl)?\s*(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|jan|feb|mar|apr|may|jun|jul|aug|agu|sep|okt|oct|nov|nop|dec|des)(?:\s+(\d{4}))?\b',
+      r'\b(?:tanggal|tgl)?\s*(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|january|february|march|june|july|august|october|december|jan|feb|mar|apr|may|jun|jul|aug|agu|sep|okt|oct|nov|nop|dec|des)(?:\s+(\d{4}))?\b',
     ).firstMatch(lower);
     if (textDateMatch != null) {
       final d = int.tryParse(textDateMatch.group(1)!);

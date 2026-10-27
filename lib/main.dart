@@ -111,11 +111,21 @@ class _AppLifecycleObserverState extends State<AppLifecycleObserver>
 
   void _navigateToReviewPage(List<VoiceIntentModel> intents) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final isReceipt =
+          intents.isNotEmpty &&
+          intents.every(
+            (i) => (i.note == null || i.note!.isEmpty) && i.wallet != null,
+          );
+      final source = isReceipt
+          ? (intents.first.wallet != null
+                ? 'Struk ${intents.first.wallet}'
+                : 'Struk Transaksi')
+          : 'Mind Space';
       rootNavigatorKey.currentState?.push(
         MaterialPageRoute(
           builder: (context) => SmartImportReviewPage(
             initialIntents: intents,
-            sourceName: 'Mind Space',
+            sourceName: source,
           ),
         ),
       );

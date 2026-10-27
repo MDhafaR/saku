@@ -158,4 +158,60 @@ class CategoryDao extends DatabaseAccessor<AppDatabase>
 
     return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
   }
+
+  /// Get or create a 'Bills & Utilities' category for expense
+  Future<Category> getOrCreateBillsCategory() async {
+    final existing = await (select(categories)..where(
+          (tbl) =>
+              (tbl.name.equals('Bills & Utilities') |
+                  tbl.name.equals('Tagihan & Utilitas') |
+                  tbl.name.equals('Tagihan') |
+                  tbl.name.equals('Bills')) &
+              tbl.type.equals('expense'),
+        ))
+        .getSingleOrNull();
+
+    if (existing != null) return existing;
+
+    final id = await into(categories).insert(
+      CategoriesCompanion.insert(
+        name: 'Bills & Utilities',
+        type: 'expense',
+        icon: const Value('receipt'),
+        iconColor: const Value(0xFF607D8B),
+        isDefault: const Value(true),
+        sortOrder: const Value(3),
+      ),
+    );
+
+    return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
+  }
+
+  /// Get or create a 'Salary' / 'Gaji' or general income category for inflows
+  Future<Category> getOrCreateIncomeCategory({String? preferredName}) async {
+    final existing = await (select(categories)..where(
+          (tbl) =>
+              (tbl.name.equals('Salary') |
+                  tbl.name.equals('Gaji') |
+                  tbl.name.equals('Income') |
+                  tbl.name.equals('Pemasukan')) &
+              tbl.type.equals('income'),
+        ))
+        .getSingleOrNull();
+
+    if (existing != null) return existing;
+
+    final id = await into(categories).insert(
+      CategoriesCompanion.insert(
+        name: preferredName ?? 'Gaji',
+        type: 'income',
+        icon: const Value('payments'),
+        iconColor: const Value(0xFF10B981),
+        isDefault: const Value(true),
+        sortOrder: const Value(1),
+      ),
+    );
+
+    return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
+  }
 }

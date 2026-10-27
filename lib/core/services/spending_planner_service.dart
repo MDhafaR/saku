@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/financial_target_model.dart';
 import '../models/planned_expense_model.dart';
 import '../utils/currency_formatter.dart';
+import 'notification_service.dart';
 import 'saku_home_widget_service.dart';
 
 enum RunwayStatus {
@@ -100,7 +101,43 @@ class SpendingPlannerService {
 
     try {
       final List<dynamic> list = json.decode(rawJson) as List<dynamic>;
-      return list.map((item) => FinancialTarget.fromMap(item as Map<String, dynamic>)).toList();
+      final targets = list.map((item) => FinancialTarget.fromMap(item as Map<String, dynamic>)).toList();
+
+      // Rollover Bulanan Otomatis:
+      // Jika target berulang (repeat) sudah diterima (isReceived = true) pada bulan lalu,
+      // reset isReceived menjadi false agar kembali aktif sebagai target pemasukan di bulan baru.
+      final now = DateTime.now();
+      bool hasRollover = false;
+
+      for (int i = 0; i < targets.length; i++) {
+        final t = targets[i];
+        if (!t.isReceived || t.receivedDate == null) continue;
+
+        if (t.type == FinancialTargetType.repeat) {
+          if (now.year > t.receivedDate!.year || (now.year == t.receivedDate!.year && now.month > t.receivedDate!.month)) {
+            targets[i] = t.copyWith(
+              isReceived: false,
+              clearReceivedTransaction: true,
+            );
+            hasRollover = true;
+          }
+        } else if (t.type == FinancialTargetType.interval) {
+          final interval = (t.intervalDays != null && t.intervalDays! > 0) ? t.intervalDays! : 28;
+          if (now.difference(t.receivedDate!).inDays >= interval) {
+            targets[i] = t.copyWith(
+              isReceived: false,
+              clearReceivedTransaction: true,
+            );
+            hasRollover = true;
+          }
+        }
+      }
+
+      if (hasRollover) {
+        await saveAllTargets(targets);
+      }
+
+      return targets;
     } catch (_) {
       return [];
     }
@@ -153,6 +190,29 @@ class SpendingPlannerService {
     }
   }
 
+  /// Toggle status pencairan/penerimaan target pemasukan
+  static Future<void> toggleReceivedTarget(
+    String id,
+    bool isReceived, {
+    int? receivedTransactionId,
+    int? receivedWalletId,
+    DateTime? receivedDate,
+    bool clearReceivedTransaction = false,
+  }) async {
+    final current = await getTargets();
+    final index = current.indexWhere((t) => t.id == id);
+    if (index >= 0) {
+      current[index] = current[index].copyWith(
+        isReceived: isReceived,
+        receivedTransactionId: receivedTransactionId,
+        receivedWalletId: receivedWalletId,
+        receivedDate: receivedDate,
+        clearReceivedTransaction: clearReceivedTransaction,
+      );
+      await saveAllTargets(current);
+    }
+  }
+
   /// Set target tertentu sebagai Anchor Siklus Utama
   static Future<void> setPrimaryAnchor(String id) async {
     final current = await getTargets();
@@ -162,6 +222,31 @@ class SpendingPlannerService {
       );
     }
     await saveAllTargets(current);
+  }
+
+  /// Mengambil daftar target pemasukan yang jatuh tempo pada hari ini dan belum diterima
+  static Future<List<FinancialTarget>> getInflowsDueToday({DateTime? currentDate}) async {
+    final today = currentDate ?? DateTime.now();
+    final allTargets = await getTargets();
+
+    return allTargets.where((t) {
+      if (!t.isEnabled || t.amount <= 0) return false;
+      // Abaikan jika sudah diterima untuk siklus hari ini
+      if (t.isReceivedForDate(today)) return false;
+
+      if (t.type == FinancialTargetType.repeat) {
+        return t.dayOfMonth == today.day;
+      } else if (t.type == FinancialTargetType.interval) {
+        final occ = t.getNextOccurrence(today);
+        if (occ == null) return false;
+        return occ.year == today.year && occ.month == today.month && occ.day == today.day;
+      } else {
+        if (t.specificDate == null) return false;
+        return t.specificDate!.year == today.year &&
+            t.specificDate!.month == today.month &&
+            t.specificDate!.day == today.day;
+      }
+    }).toList();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -179,7 +264,42 @@ class SpendingPlannerService {
 
     try {
       final List<dynamic> list = json.decode(rawJson) as List<dynamic>;
-      return list.map((item) => PlannedExpense.fromMap(item as Map<String, dynamic>)).toList();
+      final expenses = list.map((item) => PlannedExpense.fromMap(item as Map<String, dynamic>)).toList();
+
+      // Periksa apakah ada tagihan berulang yang masa lunasnya telah lewat (bergulir ke bulan baru)
+      final now = DateTime.now();
+      bool hasRollover = false;
+      for (int i = 0; i < expenses.length; i++) {
+        final exp = expenses[i];
+        if (!exp.isPaid || exp.paidDate == null) continue;
+
+        if (exp.type == PlannedExpenseType.repeat) {
+          // Jika paidDate berada di bulan/tahun sebelum bulan berjalan, reset status isPaid
+          // agar kembali aktif sebagai komitmen bulan baru
+          if (now.year > exp.paidDate!.year || (now.year == exp.paidDate!.year && now.month > exp.paidDate!.month)) {
+            expenses[i] = exp.copyWith(
+              isPaid: false,
+              clearPaidTransaction: true,
+            );
+            hasRollover = true;
+          }
+        } else if (exp.type == PlannedExpenseType.interval) {
+          final interval = (exp.intervalDays != null && exp.intervalDays! > 0) ? exp.intervalDays! : 28;
+          if (now.difference(exp.paidDate!).inDays >= interval) {
+            expenses[i] = exp.copyWith(
+              isPaid: false,
+              clearPaidTransaction: true,
+            );
+            hasRollover = true;
+          }
+        }
+      }
+
+      if (hasRollover) {
+        await saveAllPlannedExpenses(expenses);
+      }
+
+      return expenses;
     } catch (_) {
       return [];
     }
@@ -202,6 +322,13 @@ class SpendingPlannerService {
       current.add(expense);
     }
     await saveAllPlannedExpenses(current);
+
+    // Sinkronisasi pengingat notifikasi
+    if (expense.remindNotification && expense.isEnabled && !expense.isPaid) {
+      await NotificationService().scheduleBillReminder(expense);
+    } else {
+      await NotificationService().cancelBillReminder(expense.id);
+    }
   }
 
   /// Menghapus pengeluaran terencana
@@ -209,6 +336,7 @@ class SpendingPlannerService {
     final current = await getPlannedExpenses();
     current.removeWhere((e) => e.id == id);
     await saveAllPlannedExpenses(current);
+    await NotificationService().cancelBillReminder(id);
   }
 
   /// Toggle aktif/nonaktif pengeluaran terencana
@@ -216,19 +344,63 @@ class SpendingPlannerService {
     final current = await getPlannedExpenses();
     final index = current.indexWhere((e) => e.id == id);
     if (index >= 0) {
-      current[index] = current[index].copyWith(isEnabled: isEnabled);
+      final updated = current[index].copyWith(isEnabled: isEnabled);
+      current[index] = updated;
       await saveAllPlannedExpenses(current);
+
+      if (updated.remindNotification && updated.isEnabled && !updated.isPaid) {
+        await NotificationService().scheduleBillReminder(updated);
+      } else {
+        await NotificationService().cancelBillReminder(id);
+      }
     }
   }
 
   /// Toggle status sudah dibayar / lunas
-  static Future<void> togglePaidPlannedExpense(String id, bool isPaid) async {
+  static Future<void> togglePaidPlannedExpense(
+    String id,
+    bool isPaid, {
+    int? paidTransactionId,
+    int? paidWalletId,
+    DateTime? paidDate,
+  }) async {
     final current = await getPlannedExpenses();
     final index = current.indexWhere((e) => e.id == id);
     if (index >= 0) {
-      current[index] = current[index].copyWith(isPaid: isPaid);
+      final updated = isPaid
+          ? current[index].copyWith(
+              isPaid: true,
+              paidTransactionId: paidTransactionId,
+              paidWalletId: paidWalletId,
+              paidDate: paidDate,
+            )
+          : current[index].copyWith(
+              isPaid: false,
+              clearPaidTransaction: true,
+            );
+      current[index] = updated;
       await saveAllPlannedExpenses(current);
+
+      if (updated.remindNotification && updated.isEnabled && !updated.isPaid) {
+        await NotificationService().scheduleBillReminder(updated);
+      } else {
+        await NotificationService().cancelBillReminder(id);
+      }
     }
+  }
+
+  /// Mengambil daftar tagihan terencana yang jatuh tempo pada hari ini (belum lunas dan aktif)
+  static Future<List<PlannedExpense>> getBillsDueToday({DateTime? currentDate}) async {
+    final now = currentDate ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final all = await getPlannedExpenses();
+
+    return all.where((e) {
+      if (!e.isEnabled || e.isPaidForDate(today)) return false;
+      final next = e.getNextOccurrence(today);
+      if (next == null) return false;
+      return next.year == today.year && next.month == today.month && next.day == today.day;
+    }).toList();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -330,6 +502,7 @@ class SpendingPlannerService {
 
     for (final t in activeTargets) {
       if (t.id == primaryTarget.id) continue;
+      if (t.isReceivedForDate(today)) continue;
       final occ = t.getNextOccurrence(today);
       if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
         intermediateInflows.add(t);
@@ -342,7 +515,7 @@ class SpendingPlannerService {
     double totalUpcomingOutflows = 0.0;
 
     for (final exp in plannedExpenses) {
-      if (!exp.isEnabled || exp.isPaid) continue;
+      if (!exp.isEnabled || exp.isPaidForDate(today)) continue;
       final occ = exp.getNextOccurrence(today);
       if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
         intermediateOutflows.add(exp);
@@ -466,6 +639,8 @@ class SpendingPlannerService {
     RunwayStatus status;
     String advice;
 
+    final bool isPaydayToday = primaryTarget.isRepeat && primaryTarget.dayOfMonth == today.day;
+
     if (effectivePool <= 0) {
       status = RunwayStatus.tight;
       if (totalUpcomingOutflows > 0) {
@@ -479,12 +654,22 @@ class SpendingPlannerService {
       }
     } else if (dailyAllowance < 25000) {
       status = RunwayStatus.tight;
-      advice = isIndonesian
-          ? 'Jatah harian ketat (Rp $formattedDaily/hari). Saldo bersih Rp $formattedEffective untuk $daysToDivide hari ke depan menuju $primaryTitle ($formattedPrimaryDate).'
-          : 'Tight daily allowance (Rp $formattedDaily/day). Net pool of Rp $formattedEffective across $daysToDivide days until $primaryTitle ($formattedPrimaryDate).';
+      if (isPaydayToday) {
+        advice = isIndonesian
+            ? 'Hari ini gajian tiba! 🎉 Siklus baru aktif. Namun jatah harian cukup ketat (Rp $formattedDaily/hari) untuk $daysToDivide hari ke depan menuju $primaryTitle ($formattedPrimaryDate). Harap cermat berbelanja.'
+            : 'Payday has arrived! 🎉 New cycle active. However, daily allowance is tight (Rp $formattedDaily/day) across $daysToDivide days until $primaryTitle ($formattedPrimaryDate). Spend carefully.';
+      } else {
+        advice = isIndonesian
+            ? 'Jatah harian ketat (Rp $formattedDaily/hari). Saldo bersih Rp $formattedEffective untuk $daysToDivide hari ke depan menuju $primaryTitle ($formattedPrimaryDate).'
+            : 'Tight daily allowance (Rp $formattedDaily/day). Net pool of Rp $formattedEffective across $daysToDivide days until $primaryTitle ($formattedPrimaryDate).';
+      }
     } else if (dailyAllowance < 85000) {
       status = RunwayStatus.moderate;
-      if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
+      if (isPaydayToday) {
+        advice = isIndonesian
+            ? 'Hari ini gajian tiba! 🎉 Siklus baru aktif. Memperhitungkan pemasukan +Rp $formattedInflow dan komitmen -Rp $formattedOutflow, jatah belanja maksimal Anda Rp $formattedDaily/hari sampai $formattedPrimaryDate.'
+            : 'Payday has arrived! 🎉 New cycle active. Factoring in +Rp $formattedInflow income and -Rp $formattedOutflow bills, your safe spending limit is Rp $formattedDaily/day until $formattedPrimaryDate.';
+      } else if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
         advice = isIndonesian
             ? 'Aman terkendali! Memperhitungkan pemasukan +Rp $formattedInflow dan komitmen -Rp $formattedOutflow, jatah belanja maksimal Anda Rp $formattedDaily/hari sampai $formattedPrimaryDate.'
             : 'Well balanced! Factoring in +Rp $formattedInflow income and -Rp $formattedOutflow bills, your safe spending limit is Rp $formattedDaily/day until $formattedPrimaryDate.';
@@ -495,7 +680,11 @@ class SpendingPlannerService {
       }
     } else {
       status = RunwayStatus.safe;
-      if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
+      if (isPaydayToday) {
+        advice = isIndonesian
+            ? 'Hari ini gajian tiba! 🎉 Siklus baru aktif. Dana terencana bersih Rp $formattedEffective menghasilkan batas belanja aman Rp $formattedDaily/hari hingga $formattedPrimaryDate.'
+            : 'Payday has arrived! 🎉 New cycle active. Net planned pool of Rp $formattedEffective gives a safe daily spending limit of Rp $formattedDaily/day until $formattedPrimaryDate.';
+      } else if (totalUpcomingInflows > 0 || totalUpcomingOutflows > 0) {
         advice = isIndonesian
             ? 'Kondisi finansial sangat sehat! Dana terencana bersih Rp $formattedEffective menghasilkan batas belanja aman Rp $formattedDaily/hari hingga $formattedPrimaryDate.'
             : 'Healthy financial runway! Net planned pool of Rp $formattedEffective gives a safe daily spending limit of Rp $formattedDaily/day until $formattedPrimaryDate.';

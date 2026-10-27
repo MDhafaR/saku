@@ -20,6 +20,10 @@ class PlannedExpense {
   final String? category;
   final bool isPaid; // Ditandai lunas / sudah dibayar agar tidak memotong saldo dobel
   final bool isEnabled;
+  final bool remindNotification; // Pengingat notifikasi saat jatuh tempo
+  final int? paidTransactionId; // ID transaksi pengeluaran di database saat ditandai lunas
+  final int? paidWalletId; // ID dompet yang digunakan untuk membayar
+  final DateTime? paidDate; // Tanggal pembayaran dilakukan
   final DateTime createdAt;
 
   const PlannedExpense({
@@ -34,12 +38,32 @@ class PlannedExpense {
     this.category,
     this.isPaid = false,
     this.isEnabled = true,
+    this.remindNotification = false,
+    this.paidTransactionId,
+    this.paidWalletId,
+    this.paidDate,
     required this.createdAt,
   });
 
   bool get isRepeat => type == PlannedExpenseType.repeat;
   bool get isInterval => type == PlannedExpenseType.interval;
   bool get isOnce => type == PlannedExpenseType.once;
+
+  /// Memeriksa apakah tagihan berulang ini telah lunas untuk tanggal/siklus spesifik [date]
+  bool isPaidForDate(DateTime date) {
+    if (!isPaid) return false;
+    if (type == PlannedExpenseType.once) return true;
+    if (paidDate == null) return isPaid;
+
+    if (type == PlannedExpenseType.repeat) {
+      return paidDate!.year == date.year && paidDate!.month == date.month;
+    } else if (type == PlannedExpenseType.interval) {
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+      final diff = date.difference(paidDate!).inDays;
+      return diff >= 0 && diff < interval;
+    }
+    return isPaid;
+  }
 
   /// Menghitung tanggal jatuh tempo terdekat berikutnya dari tanggal referensi [fromDate]
   DateTime? getNextOccurrence(DateTime fromDate) {
@@ -62,13 +86,22 @@ class PlannedExpense {
       final base = DateTime(baseDate.year, baseDate.month, baseDate.day);
       final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
 
-      if (!base.isBefore(refDate)) {
+      if (base.isAfter(refDate)) {
         return base;
       }
 
       final diffDays = refDate.difference(base).inDays;
       final intervalsPassed = diffDays ~/ interval;
       var candidate = base.add(Duration(days: intervalsPassed * interval));
+
+      // Jika tagihan interval sudah dibayar pada siklus ini (paidDate belum lewat dari interval)
+      if (isPaidForDate(refDate)) {
+        if (!candidate.isAfter(refDate)) {
+          candidate = candidate.add(Duration(days: interval));
+        }
+        return candidate;
+      }
+
       if (candidate.isBefore(refDate)) {
         candidate = candidate.add(Duration(days: interval));
       }
@@ -79,21 +112,32 @@ class PlannedExpense {
       final clampedDayThisMonth = targetDay.clamp(1, daysInThisMonth);
       final thisMonthTarget = DateTime(refDate.year, refDate.month, clampedDayThisMonth);
 
+      // Jika tagihan untuk bulan ini sudah lunas dibayar, jatuh tempo berikutnya bergulir ke bulan depan
+      if (isPaidForDate(refDate)) {
+        return _getNextMonthDate(refDate, targetDay);
+      }
+
+      // Jika belum dibayar bulan ini dan belum lewat (termasuk hari ini)
       if (!thisMonthTarget.isBefore(refDate)) {
         return thisMonthTarget;
       }
 
-      int nextMonth = refDate.month + 1;
-      int nextYear = refDate.year;
-      if (nextMonth > 12) {
-        nextMonth = 1;
-        nextYear++;
-      }
-
-      final daysInNextMonth = _getDaysInMonth(nextYear, nextMonth);
-      final clampedDayNextMonth = targetDay.clamp(1, daysInNextMonth);
-      return DateTime(nextYear, nextMonth, clampedDayNextMonth);
+      // Jika sudah lewat bulan ini, jadwalkan untuk bulan depan
+      return _getNextMonthDate(refDate, targetDay);
     }
+  }
+
+  static DateTime _getNextMonthDate(DateTime refDate, int targetDay) {
+    int nextMonth = refDate.month + 1;
+    int nextYear = refDate.year;
+    if (nextMonth > 12) {
+      nextMonth = 1;
+      nextYear++;
+    }
+
+    final daysInNextMonth = _getDaysInMonth(nextYear, nextMonth);
+    final clampedDayNextMonth = targetDay.clamp(1, daysInNextMonth);
+    return DateTime(nextYear, nextMonth, clampedDayNextMonth);
   }
 
   static int _getDaysInMonth(int year, int month) {
@@ -112,7 +156,12 @@ class PlannedExpense {
     String? category,
     bool? isPaid,
     bool? isEnabled,
+    bool? remindNotification,
     DateTime? createdAt,
+    int? paidTransactionId,
+    bool clearPaidTransaction = false,
+    int? paidWalletId,
+    DateTime? paidDate,
   }) {
     return PlannedExpense(
       id: id ?? this.id,
@@ -126,7 +175,11 @@ class PlannedExpense {
       category: category ?? this.category,
       isPaid: isPaid ?? this.isPaid,
       isEnabled: isEnabled ?? this.isEnabled,
+      remindNotification: remindNotification ?? this.remindNotification,
       createdAt: createdAt ?? this.createdAt,
+      paidTransactionId: clearPaidTransaction ? null : (paidTransactionId ?? this.paidTransactionId),
+      paidWalletId: clearPaidTransaction ? null : (paidWalletId ?? this.paidWalletId),
+      paidDate: clearPaidTransaction ? null : (paidDate ?? this.paidDate),
     );
   }
 
@@ -143,7 +196,11 @@ class PlannedExpense {
       'category': category,
       'isPaid': isPaid,
       'isEnabled': isEnabled,
+      'remindNotification': remindNotification,
       'createdAt': createdAt.toIso8601String(),
+      'paidTransactionId': paidTransactionId,
+      'paidWalletId': paidWalletId,
+      'paidDate': paidDate?.toIso8601String(),
     };
   }
 
@@ -170,6 +227,10 @@ class PlannedExpense {
       category: map['category'] as String?,
       isPaid: map['isPaid'] as bool? ?? false,
       isEnabled: map['isEnabled'] as bool? ?? true,
+      remindNotification: map['remindNotification'] as bool? ?? false,
+      paidTransactionId: map['paidTransactionId'] as int?,
+      paidWalletId: map['paidWalletId'] as int?,
+      paidDate: map['paidDate'] != null ? DateTime.tryParse(map['paidDate'] as String) : null,
       createdAt: map['createdAt'] != null
           ? (DateTime.tryParse(map['createdAt'] as String) ?? DateTime.now())
           : DateTime.now(),

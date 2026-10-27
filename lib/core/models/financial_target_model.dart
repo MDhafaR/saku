@@ -19,6 +19,10 @@ class FinancialTarget {
   final double amount; // Estimasi nominal pemasukan (misal: 1.000.000, 500.000)
   final bool isPrimaryAnchor; // Penanda siklus utama (anchor akhir bulan / gajian pokok)
   final bool isEnabled;
+  final bool isReceived; // Penanda apakah dana target telah diterima / dicairkan
+  final int? receivedTransactionId; // Tautan ke ID transaksi pemasukan riil di basis data
+  final int? receivedWalletId; // Dompet tempat dana dicairkan
+  final DateTime? receivedDate; // Waktu penerimaan dana
   final DateTime createdAt;
 
   const FinancialTarget({
@@ -32,12 +36,29 @@ class FinancialTarget {
     this.amount = 0.0,
     this.isPrimaryAnchor = false,
     this.isEnabled = true,
+    this.isReceived = false,
+    this.receivedTransactionId,
+    this.receivedWalletId,
+    this.receivedDate,
     required this.createdAt,
   });
 
   bool get isRepeat => type == FinancialTargetType.repeat;
   bool get isInterval => type == FinancialTargetType.interval;
   bool get isOnce => type == FinancialTargetType.once;
+
+  /// Memeriksa apakah target pemasukan telah diterima untuk siklus tanggal [date]
+  bool isReceivedForDate(DateTime date) {
+    if (!isReceived || receivedDate == null) return false;
+    if (type == FinancialTargetType.repeat) {
+      return receivedDate!.year == date.year && receivedDate!.month == date.month;
+    } else if (type == FinancialTargetType.interval) {
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+      final diff = date.difference(receivedDate!).inDays;
+      return diff >= 0 && diff < interval;
+    }
+    return isReceived;
+  }
 
   /// Menghitung tanggal kejadian terdekat berikutnya dari tanggal referensi [fromDate]
   DateTime? getNextOccurrence(DateTime fromDate) {
@@ -61,14 +82,15 @@ class FinancialTarget {
       final base = DateTime(baseDate.year, baseDate.month, baseDate.day);
       final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
 
-      if (!base.isBefore(refDate)) {
+      if (base.isAfter(refDate)) {
         return base;
       }
 
       final diffDays = refDate.difference(base).inDays;
       final intervalsPassed = diffDays ~/ interval;
       var candidate = base.add(Duration(days: intervalsPassed * interval));
-      if (candidate.isBefore(refDate)) {
+      // Jika candidate adalah hari ini atau sebelumnya, berulang ke interval berikutnya
+      if (!candidate.isAfter(refDate)) {
         candidate = candidate.add(Duration(days: interval));
       }
       return candidate;
@@ -81,11 +103,13 @@ class FinancialTarget {
       final clampedDayThisMonth = targetDay.clamp(1, daysInThisMonth);
       final thisMonthTarget = DateTime(refDate.year, refDate.month, clampedDayThisMonth);
 
-      if (!thisMonthTarget.isBefore(refDate)) {
+      // Jika tanggal target bulan ini masih di masa depan (> refDate), gunakan tanggal bulan ini
+      if (thisMonthTarget.isAfter(refDate)) {
         return thisMonthTarget;
       }
 
-      // Jika tanggal target bulan ini sudah lewat, jadwalkan untuk bulan depan
+      // Jika tanggal target bulan ini adalah hari ini atau sudah lewat (<= refDate),
+      // jadwalkan untuk bulan depan (karena siklus telah selesai dan berulang ke hari 1 siklus baru)
       int nextMonth = refDate.month + 1;
       int nextYear = refDate.year;
       if (nextMonth > 12) {
@@ -114,6 +138,11 @@ class FinancialTarget {
     double? amount,
     bool? isPrimaryAnchor,
     bool? isEnabled,
+    bool? isReceived,
+    int? receivedTransactionId,
+    int? receivedWalletId,
+    DateTime? receivedDate,
+    bool clearReceivedTransaction = false,
     DateTime? createdAt,
   }) {
     return FinancialTarget(
@@ -127,6 +156,10 @@ class FinancialTarget {
       amount: amount ?? this.amount,
       isPrimaryAnchor: isPrimaryAnchor ?? this.isPrimaryAnchor,
       isEnabled: isEnabled ?? this.isEnabled,
+      isReceived: clearReceivedTransaction ? false : (isReceived ?? this.isReceived),
+      receivedTransactionId: clearReceivedTransaction ? null : (receivedTransactionId ?? this.receivedTransactionId),
+      receivedWalletId: clearReceivedTransaction ? null : (receivedWalletId ?? this.receivedWalletId),
+      receivedDate: clearReceivedTransaction ? null : (receivedDate ?? this.receivedDate),
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -143,6 +176,10 @@ class FinancialTarget {
       'amount': amount,
       'isPrimaryAnchor': isPrimaryAnchor,
       'isEnabled': isEnabled,
+      'isReceived': isReceived,
+      'receivedTransactionId': receivedTransactionId,
+      'receivedWalletId': receivedWalletId,
+      'receivedDate': receivedDate?.toIso8601String(),
       'createdAt': createdAt.toIso8601String(),
     };
   }
@@ -169,6 +206,10 @@ class FinancialTarget {
       amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
       isPrimaryAnchor: map['isPrimaryAnchor'] as bool? ?? false,
       isEnabled: map['isEnabled'] as bool? ?? true,
+      isReceived: map['isReceived'] as bool? ?? false,
+      receivedTransactionId: map['receivedTransactionId'] as int?,
+      receivedWalletId: map['receivedWalletId'] as int?,
+      receivedDate: map['receivedDate'] != null ? DateTime.tryParse(map['receivedDate'] as String) : null,
       createdAt: map['createdAt'] != null
           ? (DateTime.tryParse(map['createdAt'] as String) ?? DateTime.now())
           : DateTime.now(),

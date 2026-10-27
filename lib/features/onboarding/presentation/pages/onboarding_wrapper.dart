@@ -66,54 +66,54 @@ class _MainAppContentState extends State<MainAppContent> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: Scaffold(
-      body: Stack(
-        children: [
-          // Main content
-          IndexedStack(index: _currentIndex, children: _pages),
-          // Animated Floating Action Button
-          AnimatedFab(
-            onPressed: _showAddTransactionBottomSheet,
-            onShowAddTransaction: _showAddTransactionBottomSheet,
-          ),
-          // Curved Navigation Bar — 5 Menu Navigasi
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: CurvedNavigationBar(
-              index: _currentIndex,
-              onTap: (index) {
-                setState(() {
-                  _currentIndex = index;
-                });
-              },
-              backgroundColor: Colors.transparent,
-              color: isDark
-                  ? const Color(0xFF1E293B) // Dark slate — seragam dengan FAB
-                  : const Color(0xFF1E293B), // Dark slate — light mode
-              buttonBackgroundColor: cs.primary, // Biru aksen untuk item aktif
-              height: 65.h.clamp(0.0, 75.0),
-              animationDuration: const Duration(milliseconds: 300),
-              animationCurve: Curves.easeInOut,
-              items: List.generate(5, (index) {
-                final icons = [
-                  Icons.home_rounded,
-                  Icons.bar_chart_rounded,
-                  Icons.calendar_month_rounded,
-                  Icons.menu_book_rounded,
-                  Icons.settings_rounded,
-                ];
-                return Icon(
-                  icons[index],
-                  color: Colors.white,
-                  size: 22.sp,
-                );
-              }),
+        body: Stack(
+          children: [
+            // Main content
+            IndexedStack(index: _currentIndex, children: _pages),
+            // Animated Floating Action Button
+            AnimatedFab(
+              onPressed: _showAddTransactionBottomSheet,
+              onShowAddTransaction: _showAddTransactionBottomSheet,
             ),
-          ),
-        ],
+            // Curved Navigation Bar — 5 Menu Navigasi
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: CurvedNavigationBar(
+                index: _currentIndex,
+                onTap: (index) {
+                  setState(() {
+                    _currentIndex = index;
+                  });
+                },
+                backgroundColor: Colors.transparent,
+                color: isDark
+                    ? const Color(0xFF1E293B) // Dark slate — seragam dengan FAB
+                    : const Color(0xFF1E293B), // Dark slate — light mode
+                buttonBackgroundColor: cs.primary, // Biru aksen untuk item aktif
+                height: 65.h.clamp(0.0, 75.0),
+                animationDuration: const Duration(milliseconds: 300),
+                animationCurve: Curves.easeInOut,
+                items: List.generate(5, (index) {
+                  final icons = [
+                    Icons.home_rounded,
+                    Icons.bar_chart_rounded,
+                    Icons.calendar_month_rounded,
+                    Icons.menu_book_rounded,
+                    Icons.settings_rounded,
+                  ];
+                  return Icon(
+                    icons[index],
+                    color: Colors.white,
+                    size: 22.sp,
+                  );
+                }),
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 

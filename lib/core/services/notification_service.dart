@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tz;
+import '../models/planned_expense_model.dart';
+import '../utils/currency_formatter.dart';
+import 'spending_planner_service.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -95,29 +99,155 @@ class NotificationService {
 
     await cancelAllNotifications();
 
-    if (!isEnabled) return;
+    if (isEnabled) {
+      String message = messageType == 0
+          ? ' waktunya mencatat keuangan! '
+          : customMessage;
 
-    String message = messageType == 0
-        ? ' waktunya mencatat keuangan! '
-        : customMessage;
+      if (message.isEmpty) {
+        message = 'Jangan lupa catat pengeluaran hari ini ya! 💸';
+      }
 
-    if (message.isEmpty) {
-      message = 'Jangan lupa catat pengeluaran hari ini ya! 💸';
+      for (int i = 0; i < times.length; i++) {
+        final parts = times[i].split(':');
+        final hour = int.parse(parts[0]);
+        final minute = int.parse(parts[1]);
+
+        await scheduleDailyNotification(
+          id: i,
+          title: 'Pengingat Harian',
+          body: message,
+          hour: hour,
+          minute: minute,
+        );
+      }
     }
 
-    for (int i = 0; i < times.length; i++) {
-      final parts = times[i].split(':');
-      final hour = int.parse(parts[0]);
-      final minute = int.parse(parts[1]);
+    // Reschedule all active planned bill notifications
+    await rescheduleBillReminders();
+  }
 
-      await scheduleDailyNotification(
-        id: i,
-        title: 'Pengingat Harian',
-        body: message,
-        hour: hour,
-        minute: minute,
+  // ── Scheduled Bill Reminders ────────────────────────────────────────
+
+  static int getBillNotificationId(String expenseId) {
+    return 10000 + (expenseId.hashCode.abs() % 1000000);
+  }
+
+  Future<void> scheduleBillReminder(PlannedExpense expense) async {
+    final tz.TZDateTime? scheduledDate = _getNextScheduledTimeForExpense(expense);
+    final id = getBillNotificationId(expense.id);
+
+    if (scheduledDate == null) {
+      await cancelNotification(id);
+      return;
+    }
+
+    final formattedAmount = CurrencyFormatter.format(expense.amount.toStringAsFixed(0));
+    final title = 'Pengingat Tagihan: ${expense.title}';
+    final body = expense.amount > 0
+        ? 'Tagihan ${expense.title} sebesar Rp $formattedAmount jatuh tempo hari ini. Jangan lupa periksa dan bayar ya! 🧾'
+        : 'Tagihan ${expense.title} jatuh tempo hari ini. Jangan lupa periksa dan catat di Saku! 🧾';
+
+    debugPrint(
+      '[NotificationService] Scheduling bill reminder id=$id (${expense.title}) at $scheduledDate',
+    );
+
+    try {
+      await flutterLocalNotificationsPlugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'bill_reminder_channel',
+            'Pengingat Tagihan',
+            channelDescription:
+                'Notifikasi pengingat untuk tagihan dan pengeluaran terencana',
+            importance: Importance.max,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
+    } catch (e, stack) {
+      debugPrint('[NotificationService] ERROR in scheduleBillReminder: $e');
+      debugPrint('[NotificationService] Stack: $stack');
     }
+  }
+
+  Future<void> cancelBillReminder(String expenseId) async {
+    final id = getBillNotificationId(expenseId);
+    await cancelNotification(id);
+  }
+
+  Future<void> rescheduleBillReminders() async {
+    try {
+      final expenses = await SpendingPlannerService.getPlannedExpenses();
+      for (final expense in expenses) {
+        if (expense.remindNotification && expense.isEnabled && !expense.isPaid) {
+          await scheduleBillReminder(expense);
+        } else {
+          await cancelBillReminder(expense.id);
+        }
+      }
+    } catch (e) {
+      debugPrint('[NotificationService] Error in rescheduleBillReminders: $e');
+    }
+  }
+
+  tz.TZDateTime? _getNextScheduledTimeForExpense(
+    PlannedExpense expense, {
+    int hour = 8,
+    int minute = 0,
+  }) {
+    final now = tz.TZDateTime.now(tz.local);
+    final fromDate = DateTime(now.year, now.month, now.day);
+    final nextOccur = expense.getNextOccurrence(fromDate);
+    if (nextOccur == null) return null;
+
+    tz.TZDateTime scheduled = tz.TZDateTime(
+      tz.local,
+      nextOccur.year,
+      nextOccur.month,
+      nextOccur.day,
+      hour,
+      minute,
+    );
+
+    if (scheduled.isBefore(now)) {
+      final isSameDay =
+          nextOccur.year == now.year &&
+          nextOccur.month == now.month &&
+          nextOccur.day == now.day;
+
+      if (isSameDay) {
+        if (expense.isRepeat || expense.isInterval) {
+          final futureOccur = expense.getNextOccurrence(
+            fromDate.add(const Duration(days: 1)),
+          );
+          if (futureOccur != null) {
+            scheduled = tz.TZDateTime(
+              tz.local,
+              futureOccur.year,
+              futureOccur.month,
+              futureOccur.day,
+              hour,
+              minute,
+            );
+          } else {
+            return null;
+          }
+        } else {
+          scheduled = now.add(const Duration(seconds: 10));
+        }
+      } else {
+        return null;
+      }
+    }
+
+    return scheduled;
   }
 
   // ── Instant (for testing / confirmation) ─────────────────────────────
@@ -212,10 +342,10 @@ class NotificationService {
     required int minute,
   }) async {
     final scheduledDate = _nextInstanceOfTime(hour, minute);
-    print(
+    debugPrint(
       '[NotificationService] Scheduling notification id=$id at $scheduledDate (tz.local=${tz.local.name})',
     );
-    print('[NotificationService] Current time: ${tz.TZDateTime.now(tz.local)}');
+    debugPrint('[NotificationService] Current time: ${tz.TZDateTime.now(tz.local)}');
 
     try {
       await flutterLocalNotificationsPlugin.zonedSchedule(
@@ -236,20 +366,20 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.time,
       );
-      print('[NotificationService] zonedSchedule() completed successfully');
+      debugPrint('[NotificationService] zonedSchedule() completed successfully');
 
       // Verify the notification was registered
       final pending = await flutterLocalNotificationsPlugin
           .pendingNotificationRequests();
-      print('[NotificationService] Pending notifications: ${pending.length}');
+      debugPrint('[NotificationService] Pending notifications: ${pending.length}');
       for (final p in pending) {
-        print(
+        debugPrint(
           '[NotificationService]   - id=${p.id}, title=${p.title}, body=${p.body}',
         );
       }
     } catch (e, stack) {
-      print('[NotificationService] ERROR in zonedSchedule: $e');
-      print('[NotificationService] Stack: $stack');
+      debugPrint('[NotificationService] ERROR in zonedSchedule: $e');
+      debugPrint('[NotificationService] Stack: $stack');
     }
   }
 
@@ -281,15 +411,15 @@ class NotificationService {
 
   void _configureLocalTimezone() {
     final deviceTimeZoneName = DateTime.now().timeZoneName;
-    print('[NotificationService] Device timeZoneName: $deviceTimeZoneName');
-    print(
+    debugPrint('[NotificationService] Device timeZoneName: $deviceTimeZoneName');
+    debugPrint(
       '[NotificationService] Device offset: ${DateTime.now().timeZoneOffset}',
     );
 
     // 1. Try direct IANA name lookup
     try {
       tz.setLocalLocation(tz.getLocation(deviceTimeZoneName));
-      print(
+      debugPrint(
         '[NotificationService] Timezone set via IANA name: $deviceTimeZoneName',
       );
       return;
@@ -316,7 +446,7 @@ class NotificationService {
     if (offsetToTimezone.containsKey(offsetMs)) {
       final tzName = offsetToTimezone[offsetMs]!;
       tz.setLocalLocation(tz.getLocation(tzName));
-      print('[NotificationService] Timezone set via offset map: $tzName');
+      debugPrint('[NotificationService] Timezone set via offset map: $tzName');
       return;
     }
 
@@ -324,14 +454,14 @@ class NotificationService {
     for (final location in tz.timeZoneDatabase.locations.values) {
       if (location.currentTimeZone.offset == offsetMs) {
         tz.setLocalLocation(location);
-        print(
+        debugPrint(
           '[NotificationService] Timezone set via offset scan: ${location.name}',
         );
         return;
       }
     }
 
-    print(
+    debugPrint(
       '[NotificationService] WARNING: Could not determine timezone, using UTC',
     );
   }

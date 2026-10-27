@@ -395,6 +395,74 @@ Ask questions
       expect(results[2].note, 'Teh');
       expect(results[2].category, 'Makanan & Minuman');
     });
+
+    test('14. Kasus Struk Bukti Transfer / Transaksi Jago Syariah (Rp17.000 ke Sulaiman Saleh)', () {
+      const jagoReceiptOcr = '''
+Jago Syariah
+
+SULAIMAN SALEH
+Jago • 504105520384
+
+Rp17.000
+
+Transaction ID
+261005-HJDP-HU8RFH
+
+Account Source
+MUHAMMAD DHAFA RAMADHANI
+Jago 508462775017
+
+Transaction date & time
+05 Oct 2026, 11:16 WIB
+
+This receipt is legitimate proof of transaction
+
+Have a question?
+Ask Tanya Jago 24/7
+''';
+
+      final results = parser.parse(jagoReceiptOcr);
+      expect(results.length, 1);
+      expect(results.first.amount, 17000.0);
+      expect(results.first.wallet, 'Jago');
+      expect(results.first.note, '');
+    });
+
+    test('15. Kasus Tangkapan Layar Aplikasi Jago "Sending Money Success" Rp17.000', () {
+      const jagoScreenOcr = '''
+11.16 Jago
+
+Sending Money Success
+
+SULAIMAN SALEH
+Jago Syariah • 5041 0552 0384
+SS
+
+Rp17.000
+
+Transaction date
+Monday, 5 October 2026
+
+Time
+11.16
+
+Share Receipt
+See Details
+
+Create Recurring Transaction
+
+Done
+''';
+
+      final results = parser.parse(jagoScreenOcr);
+      expect(results.length, 1);
+      expect(results.first.amount, 17000.0);
+      expect(results.first.wallet, 'Jago');
+      expect(results.first.note, '');
+      expect(results.first.date?.day, 5);
+      expect(results.first.date?.month, 10);
+      expect(results.first.date?.year, 2026);
+    });
   });
 }
 

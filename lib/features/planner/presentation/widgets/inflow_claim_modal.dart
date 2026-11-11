@@ -37,6 +37,8 @@ class InflowClaimModal {
 
     Wallet selectedWallet = allWallets.first;
     DateTime claimDate = DateTime.now();
+    bool isSubmitting = false;
+    double recordedAmount = target.amount;
 
     // Nilai awal nominal target (tanpa desimal jika bulat)
     final initialAmountStr = target.amount > 0
@@ -50,9 +52,7 @@ class InflowClaimModal {
           : 'Received target: ${target.title}',
     );
 
-    bool claimSuccess = false;
-
-    await showModalBottomSheet<void>(
+    final claimed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -69,7 +69,9 @@ class InflowClaimModal {
               ? DateFormat('d MMMM yyyy', sheetL10n.dateLocaleCode).format(nextOccur)
               : (sheetL10n.isIndonesian ? 'Target aktif' : 'Active target');
 
-          return Container(
+          return PopScope(
+            canPop: !isSubmitting,
+            child: Container(
             decoration: BoxDecoration(
               color: cs.surface,
               borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
@@ -143,7 +145,7 @@ class InflowClaimModal {
                         ),
                         IconButton(
                           icon: Icon(Icons.close_rounded, color: cs.onSurfaceVariant, size: 20.sp),
-                          onPressed: () => Navigator.of(ctx).pop(),
+                          onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(false),
                         ),
                       ],
                     ),
@@ -155,10 +157,10 @@ class InflowClaimModal {
                       width: double.infinity,
                       padding: EdgeInsets.all(14.w),
                       decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest.withValues(alpha: isDark ? 0.4 : 0.6),
+                        color: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.35) : Colors.white,
                         borderRadius: BorderRadius.circular(16.r),
                         border: Border.all(
-                          color: const Color(0xFF10B981).withValues(alpha: 0.25),
+                          color: const Color(0xFF10B981).withValues(alpha: 0.3),
                           width: 1.0,
                         ),
                       ),
@@ -180,6 +182,7 @@ class InflowClaimModal {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              SizedBox(width: 8.w),
                               Container(
                                 padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
                                 decoration: BoxDecoration(
@@ -213,28 +216,33 @@ class InflowClaimModal {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              Text(
-                                sheetL10n.isIndonesian
-                                    ? 'Dapat disesuaikan jika ada selisih'
-                                    : 'Adjustable if different',
-                                style: TextStyle(
-                                  fontSize: 10.sp,
-                                  color: cs.onSurfaceVariant.withValues(alpha: 0.7),
-                                  fontStyle: FontStyle.italic,
+                              SizedBox(width: 8.w),
+                              Flexible(
+                                child: Text(
+                                  sheetL10n.isIndonesian
+                                      ? 'Dapat disesuaikan jika ada selisih'
+                                      : 'Adjustable if different',
+                                  textAlign: TextAlign.end,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.sp,
+                                    color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+                                    fontStyle: FontStyle.italic,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                           SizedBox(height: 6.h),
 
-                          // Textfield Nominal
+                          // Textfield Nominal (override InputDecorationTheme agar bebas kotak abu-abu)
                           Container(
                             padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
                             decoration: BoxDecoration(
                               color: isDark ? const Color(0xFF0F172A) : Colors.white,
                               borderRadius: BorderRadius.circular(12.r),
                               border: Border.all(
-                                color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                                color: const Color(0xFF10B981).withValues(alpha: 0.4),
                                 width: 1.2,
                               ),
                             ),
@@ -251,6 +259,7 @@ class InflowClaimModal {
                                 Expanded(
                                   child: TextField(
                                     controller: amountController,
+                                    enabled: !isSubmitting,
                                     keyboardType: TextInputType.number,
                                     inputFormatters: [
                                       FilteringTextInputFormatter.digitsOnly,
@@ -266,7 +275,12 @@ class InflowClaimModal {
                                       hintStyle: TextStyle(
                                         color: cs.onSurfaceVariant.withValues(alpha: 0.5),
                                       ),
+                                      filled: false,
+                                      fillColor: Colors.transparent,
                                       border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      disabledBorder: InputBorder.none,
                                       isDense: true,
                                       contentPadding: EdgeInsets.symmetric(vertical: 8.h),
                                     ),
@@ -306,23 +320,25 @@ class InflowClaimModal {
                           final walletBalance = CurrencyFormatter.format(wallet.currentBalance.toStringAsFixed(0));
 
                           return InkWell(
-                            onTap: () {
-                              setSheetState(() {
-                                selectedWallet = wallet;
-                              });
-                            },
+                            onTap: isSubmitting
+                                ? null
+                                : () {
+                                    setSheetState(() {
+                                      selectedWallet = wallet;
+                                    });
+                                  },
                             borderRadius: BorderRadius.circular(12.r),
                             child: Container(
                               padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
                               decoration: BoxDecoration(
                                 color: isSelected
                                     ? cs.primary.withValues(alpha: isDark ? 0.18 : 0.08)
-                                    : cs.surfaceContainerHighest.withValues(alpha: 0.35),
+                                    : (isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.25) : Colors.white),
                                 borderRadius: BorderRadius.circular(12.r),
                                 border: Border.all(
                                   color: isSelected
                                       ? cs.primary
-                                      : cs.outlineVariant.withValues(alpha: 0.3),
+                                      : cs.outlineVariant.withValues(alpha: isDark ? 0.2 : 0.45),
                                   width: isSelected ? 1.5 : 1.0,
                                 ),
                               ),
@@ -388,15 +404,22 @@ class InflowClaimModal {
                       ),
                     ),
 
-                    SizedBox(height: 14.h),
+                    SizedBox(height: 16.h),
 
-                    // Baris Tanggal & Catatan
-                    Row(
-                      children: [
-                        // Tanggal Diterima
-                        Expanded(
-                          child: InkWell(
-                            onTap: () async {
+                    // Section: Tanggal Diterima
+                    Text(
+                      sheetL10n.isIndonesian ? 'Tanggal Diterima' : 'Received Date',
+                      style: TextStyle(
+                        fontSize: 13.sp,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    SizedBox(height: 8.h),
+                    InkWell(
+                      onTap: isSubmitting
+                          ? null
+                          : () async {
                               final picked = await showDatePicker(
                                 context: ctx,
                                 initialDate: claimDate,
@@ -409,54 +432,87 @@ class InflowClaimModal {
                                 });
                               }
                             },
-                            borderRadius: BorderRadius.circular(10.r),
-                            child: Container(
-                              padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
-                              decoration: BoxDecoration(
-                                color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-                                borderRadius: BorderRadius.circular(10.r),
-                                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.3)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(Icons.calendar_today_rounded, size: 15.sp, color: cs.primary),
-                                  SizedBox(width: 6.w),
-                                  Expanded(
-                                    child: Text(
-                                      DateFormat('d MMM yyyy', sheetL10n.dateLocaleCode).format(claimDate),
-                                      style: TextStyle(fontSize: 11.5.sp, color: cs.onSurface),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                      borderRadius: BorderRadius.circular(12.r),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+                        decoration: BoxDecoration(
+                          color: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.25) : Colors.white,
+                          borderRadius: BorderRadius.circular(12.r),
+                          border: Border.all(
+                            color: cs.outlineVariant.withValues(alpha: isDark ? 0.2 : 0.45),
                           ),
                         ),
-                        SizedBox(width: 10.w),
+                        child: Row(
+                          children: [
+                            Icon(Icons.calendar_today_rounded, size: 16.sp, color: cs.primary),
+                            SizedBox(width: 10.w),
+                            Expanded(
+                              child: Text(
+                                DateFormat('EEEE, d MMMM yyyy', sheetL10n.dateLocaleCode).format(claimDate),
+                                style: TextStyle(
+                                  fontSize: 13.sp,
+                                  fontWeight: FontWeight.w500,
+                                  color: cs.onSurface,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            SizedBox(width: 8.w),
+                            Icon(Icons.edit_calendar_outlined, size: 16.sp, color: cs.onSurfaceVariant),
+                          ],
+                        ),
+                      ),
+                    ),
 
-                        // Catatan Singkat
-                        Expanded(
-                          child: Container(
-                            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 2.h),
-                            decoration: BoxDecoration(
-                              color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-                              borderRadius: BorderRadius.circular(10.r),
-                              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.3)),
-                            ),
-                            child: TextField(
-                              controller: noteController,
-                              style: TextStyle(fontSize: 11.5.sp, color: cs.onSurface),
-                              decoration: InputDecoration(
-                                hintText: sheetL10n.isIndonesian ? 'Catatan...' : 'Note...',
-                                hintStyle: TextStyle(fontSize: 11.5.sp, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                            ),
+                    SizedBox(height: 14.h),
+
+                    // Section: Catatan Pemasukan
+                    Text(
+                      sheetL10n.isIndonesian ? 'Catatan Pemasukan' : 'Transaction Note',
+                      style: TextStyle(
+                        fontSize: 13.sp,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    SizedBox(height: 8.h),
+                    TextField(
+                      controller: noteController,
+                      enabled: !isSubmitting,
+                      style: TextStyle(fontSize: 13.sp, color: cs.onSurface),
+                      decoration: InputDecoration(
+                        hintText: sheetL10n.isIndonesian ? 'Catatan (opsional)' : 'Note (optional)',
+                        hintStyle: TextStyle(
+                          fontSize: 13.sp,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                        filled: true,
+                        fillColor: isDark ? cs.surfaceContainerHighest.withValues(alpha: 0.25) : Colors.white,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12.r),
+                          borderSide: BorderSide(
+                            color: cs.outlineVariant.withValues(alpha: isDark ? 0.2 : 0.45),
                           ),
                         ),
-                      ],
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12.r),
+                          borderSide: BorderSide(
+                            color: cs.outlineVariant.withValues(alpha: isDark ? 0.2 : 0.45),
+                          ),
+                        ),
+                        disabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12.r),
+                          borderSide: BorderSide(
+                            color: cs.outlineVariant.withValues(alpha: isDark ? 0.15 : 0.3),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12.r),
+                          borderSide: BorderSide(color: cs.primary, width: 1.5),
+                        ),
+                      ),
                     ),
 
                     SizedBox(height: 20.h),
@@ -466,7 +522,7 @@ class InflowClaimModal {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.of(ctx).pop(),
+                            onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(false),
                             style: OutlinedButton.styleFrom(
                               padding: EdgeInsets.symmetric(vertical: 12.h),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
@@ -482,84 +538,80 @@ class InflowClaimModal {
                         Expanded(
                           flex: 2,
                           child: FilledButton.icon(
-                            onPressed: () async {
-                              final rawClean = amountController.text.replaceAll('.', '').replaceAll(',', '').trim();
-                              final parsedAmount = double.tryParse(rawClean) ?? target.amount;
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                                    final rawClean = amountController.text.replaceAll('.', '').replaceAll(',', '').trim();
+                                    final parsedAmount = double.tryParse(rawClean) ?? target.amount;
 
-                              if (parsedAmount <= 0) {
-                                SakuToast.showError(
-                                  ctx,
-                                  sheetL10n.isIndonesian
-                                      ? 'Nominal pemasukan harus lebih dari 0'
-                                      : 'Income amount must be greater than 0',
-                                );
-                                return;
-                              }
+                                    if (parsedAmount <= 0) {
+                                      SakuToast.showError(
+                                        ctx,
+                                        sheetL10n.isIndonesian
+                                            ? 'Nominal pemasukan harus lebih dari 0'
+                                            : 'Income amount must be greater than 0',
+                                      );
+                                      return;
+                                    }
 
-                              Navigator.of(ctx).pop();
+                                    setSheetState(() => isSubmitting = true);
 
-                              try {
-                                // 1. Buat Kategori Pemasukan
-                                final incomeCategory = await db.categoryDao.getOrCreateIncomeCategory(
-                                  preferredName: target.title.isNotEmpty ? target.title : null,
-                                );
+                                    try {
+                                      // 1. Buat Kategori Pemasukan
+                                      final incomeCategory = await db.categoryDao.getOrCreateIncomeCategory(
+                                        preferredName: target.title.isNotEmpty ? target.title : null,
+                                      );
 
-                                // 2. Catat Transaksi Income ke Database
-                                final now = DateTime.now();
-                                final claimDateTime = DateTime(
-                                  claimDate.year,
-                                  claimDate.month,
-                                  claimDate.day,
-                                  now.hour,
-                                  now.minute,
-                                  now.second,
-                                );
+                                      // 2. Catat Transaksi Income ke Database
+                                      final now = DateTime.now();
+                                      final claimDateTime = DateTime(
+                                        claimDate.year,
+                                        claimDate.month,
+                                        claimDate.day,
+                                        now.hour,
+                                        now.minute,
+                                        now.second,
+                                      );
 
-                                final txId = await db.transactionDao.createTransaction(
-                                  TransactionsCompanion.insert(
-                                    walletId: selectedWallet.id,
-                                    categoryId: incomeCategory.id,
-                                    amount: parsedAmount,
-                                    type: 'income',
-                                    description: drift.Value(target.title),
-                                    note: drift.Value(noteController.text.trim()),
-                                    transactionDate: claimDateTime,
-                                  ),
-                                );
+                                      final txId = await db.transactionDao.createTransaction(
+                                        TransactionsCompanion.insert(
+                                          walletId: selectedWallet.id,
+                                          categoryId: incomeCategory.id,
+                                          amount: parsedAmount,
+                                          type: 'income',
+                                          description: drift.Value(target.title),
+                                          note: drift.Value(noteController.text.trim()),
+                                          transactionDate: claimDateTime,
+                                        ),
+                                      );
 
-                                // 3. Update status target menjadi diterima
-                                await SpendingPlannerService.toggleReceivedTarget(
-                                  target.id,
-                                  true,
-                                  receivedTransactionId: txId,
-                                  receivedWalletId: selectedWallet.id,
-                                  receivedDate: claimDate,
-                                );
+                                      // 3. Update status target menjadi diterima
+                                      await SpendingPlannerService.toggleReceivedTarget(
+                                        target.id,
+                                        true,
+                                        receivedTransactionId: txId,
+                                        receivedWalletId: selectedWallet.id,
+                                        receivedDate: claimDate,
+                                      );
 
-                                claimSuccess = true;
+                                      await SakuHomeWidgetService.updateAllWidgets(db);
 
-                                if (context.mounted) {
-                                  final formattedReceived = CurrencyFormatter.format(parsedAmount.toStringAsFixed(0));
-                                  SakuToast.showSuccess(
-                                    context,
-                                    sheetL10n.isIndonesian
-                                        ? 'Pemasukan berhasil dicatat! Saldo ${selectedWallet.name} bertambah +Rp $formattedReceived'
-                                        : 'Income recorded! ${selectedWallet.name} balance increased by +Rp $formattedReceived',
-                                  );
-                                }
-
-                                await SakuHomeWidgetService.updateAllWidgets();
-                              } catch (e) {
-                                if (context.mounted) {
-                                  SakuToast.showError(
-                                    context,
-                                    sheetL10n.isIndonesian
-                                        ? 'Gagal mencatat pemasukan: $e'
-                                        : 'Failed to record income: $e',
-                                  );
-                                }
-                              }
-                            },
+                                      recordedAmount = parsedAmount;
+                                      if (ctx.mounted) {
+                                        Navigator.of(ctx).pop(true);
+                                      }
+                                    } catch (e) {
+                                      if (ctx.mounted) {
+                                        setSheetState(() => isSubmitting = false);
+                                        SakuToast.showError(
+                                          ctx,
+                                          sheetL10n.isIndonesian
+                                              ? 'Gagal mencatat pemasukan: $e'
+                                              : 'Failed to record income: $e',
+                                        );
+                                      }
+                                    }
+                                  },
                             style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xFF10B981),
                               foregroundColor: Colors.white,
@@ -567,7 +619,16 @@ class InflowClaimModal {
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
                               elevation: 0,
                             ),
-                            icon: Icon(Icons.check_circle_outline_rounded, size: 18.sp),
+                            icon: isSubmitting
+                                ? SizedBox(
+                                    width: 16.sp,
+                                    height: 16.sp,
+                                    child: const CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Icon(Icons.check_circle_outline_rounded, size: 18.sp),
                             label: Text(
                               sheetL10n.isIndonesian ? 'Terima & Catat Saldo' : 'Deposit & Record',
                               style: TextStyle(fontSize: 13.sp, fontWeight: FontWeight.bold),
@@ -580,12 +641,25 @@ class InflowClaimModal {
                 ),
               ),
             ),
+          ),
           );
         },
       ),
     );
 
-    return claimSuccess;
+    if (claimed != true) return false;
+
+    if (context.mounted) {
+      final formattedReceived = CurrencyFormatter.format(recordedAmount.toStringAsFixed(0));
+      SakuToast.showSuccess(
+        context,
+        l10n.isIndonesian
+            ? 'Pemasukan berhasil dicatat! Saldo ${selectedWallet.name} bertambah +Rp $formattedReceived'
+            : 'Income recorded! ${selectedWallet.name} balance increased by +Rp $formattedReceived',
+      );
+    }
+
+    return true;
   }
 
   /// Membuka konfirmasi pembatalan status penerimaan pemasukan.

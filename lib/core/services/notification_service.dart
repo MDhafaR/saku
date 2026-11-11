@@ -388,7 +388,11 @@ class NotificationService {
   }
 
   Future<void> cancelNotification(int id) async {
-    await flutterLocalNotificationsPlugin.cancel(id: id);
+    try {
+      await flutterLocalNotificationsPlugin.cancel(id: id);
+    } catch (e) {
+      debugPrint('[NotificationService] ERROR in cancelNotification($id): $e');
+    }
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────

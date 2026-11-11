@@ -90,29 +90,68 @@ class CategoryDao extends DatabaseAccessor<AppDatabase>
         .write(TransactionsCompanion(categoryId: Value(toCategoryId)));
   }
 
-  /// Get or create an 'Uncategorized' category for a given type
-  Future<Category> getOrCreateUncategorizedCategory(String type) async {
-    final existing =
-        await (select(categories)..where(
-              (tbl) => tbl.name.equals('Uncategorized') & tbl.type.equals(type),
-            ))
-            .getSingleOrNull();
+  /// Shared lookup-or-create helper resilient to duplicate or multilingual category rows.
+  Future<Category> _getOrCreateCategory({
+    required String type,
+    required List<String> candidateNames,
+    required String fallbackName,
+    required String icon,
+    required int iconColor,
+    required int sortOrder,
+    String? preferredName,
+  }) async {
+    final existingOfType = await getCategoriesByType(type);
+    final normalizedPreferred = preferredName?.trim();
+    final safePreferred =
+        (normalizedPreferred != null && normalizedPreferred.isNotEmpty)
+        ? normalizedPreferred
+        : null;
 
-    if (existing != null) return existing;
+    if (safePreferred != null) {
+      final preferredLower = safePreferred.toLowerCase();
+      for (final category in existingOfType) {
+        if (category.name.trim().toLowerCase() == preferredLower) {
+          return category;
+        }
+      }
+    }
+
+    final candidateSet = candidateNames.map((n) => n.toLowerCase()).toSet();
+    for (final category in existingOfType) {
+      if (candidateSet.contains(category.name.trim().toLowerCase())) {
+        return category;
+      }
+    }
+
+    final rawName = safePreferred ?? fallbackName;
+    final insertName = rawName.length > 100
+        ? rawName.substring(0, 100)
+        : rawName;
 
     final id = await into(categories).insert(
       CategoriesCompanion.insert(
-        name: 'Uncategorized',
+        name: insertName,
         type: type,
-        icon: const Value('category'),
-        iconColor: const Value(0xFF9E9E9E),
+        icon: Value(icon),
+        iconColor: Value(iconColor),
         isDefault: const Value(true),
-        sortOrder: const Value(999),
+        sortOrder: Value(sortOrder),
       ),
     );
 
     return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
   }
+
+  /// Get or create an 'Uncategorized' category for a given type
+  Future<Category> getOrCreateUncategorizedCategory(String type) =>
+      _getOrCreateCategory(
+        type: type,
+        candidateNames: const ['Uncategorized'],
+        fallbackName: 'Uncategorized',
+        icon: 'category',
+        iconColor: 0xFF9E9E9E,
+        sortOrder: 999,
+      );
 
   /// Delete a category and reassign its transactions.
   /// If [targetCategoryId] is null, reassign to 'Uncategorized'.
@@ -130,88 +169,48 @@ class CategoryDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// Get or create a 'Penyesuaian Saldo' category for a given type (income/expense)
-  Future<Category> getOrCreateAdjustmentCategory(String type) async {
-    final existing = await (select(categories)..where(
-          (tbl) =>
-              (tbl.name.equals('Penyesuaian Saldo') |
-                  tbl.name.equals('Penyesuaian') |
-                  tbl.name.equals('Ngepasin Saldo') |
-                  tbl.name.equals('Adjustment') |
-                  tbl.name.equals('Balance Adjustment')) &
-              tbl.type.equals(type),
-        ))
-        .getSingleOrNull();
-
-    if (existing != null) return existing;
-
+  Future<Category> getOrCreateAdjustmentCategory(String type) {
     final isIncome = type == 'income';
-    final id = await into(categories).insert(
-      CategoriesCompanion.insert(
-        name: 'Penyesuaian Saldo',
-        type: type,
-        icon: const Value('tune'),
-        iconColor: Value(isIncome ? 0xFF10B981 : 0xFFEF4444),
-        isDefault: const Value(true),
-        sortOrder: const Value(998),
-      ),
+    return _getOrCreateCategory(
+      type: type,
+      candidateNames: const [
+        'Penyesuaian Saldo',
+        'Penyesuaian',
+        'Ngepasin Saldo',
+        'Adjustment',
+        'Balance Adjustment',
+      ],
+      fallbackName: 'Penyesuaian Saldo',
+      icon: 'tune',
+      iconColor: isIncome ? 0xFF10B981 : 0xFFEF4444,
+      sortOrder: 998,
     );
-
-    return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
   }
 
   /// Get or create a 'Bills & Utilities' category for expense
-  Future<Category> getOrCreateBillsCategory() async {
-    final existing = await (select(categories)..where(
-          (tbl) =>
-              (tbl.name.equals('Bills & Utilities') |
-                  tbl.name.equals('Tagihan & Utilitas') |
-                  tbl.name.equals('Tagihan') |
-                  tbl.name.equals('Bills')) &
-              tbl.type.equals('expense'),
-        ))
-        .getSingleOrNull();
-
-    if (existing != null) return existing;
-
-    final id = await into(categories).insert(
-      CategoriesCompanion.insert(
-        name: 'Bills & Utilities',
-        type: 'expense',
-        icon: const Value('receipt'),
-        iconColor: const Value(0xFF607D8B),
-        isDefault: const Value(true),
-        sortOrder: const Value(3),
-      ),
-    );
-
-    return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
-  }
+  Future<Category> getOrCreateBillsCategory() => _getOrCreateCategory(
+    type: 'expense',
+    candidateNames: const [
+      'Bills & Utilities',
+      'Tagihan & Utilitas',
+      'Tagihan',
+      'Bills',
+    ],
+    fallbackName: 'Bills & Utilities',
+    icon: 'receipt',
+    iconColor: 0xFF607D8B,
+    sortOrder: 3,
+  );
 
   /// Get or create a 'Salary' / 'Gaji' or general income category for inflows
-  Future<Category> getOrCreateIncomeCategory({String? preferredName}) async {
-    final existing = await (select(categories)..where(
-          (tbl) =>
-              (tbl.name.equals('Salary') |
-                  tbl.name.equals('Gaji') |
-                  tbl.name.equals('Income') |
-                  tbl.name.equals('Pemasukan')) &
-              tbl.type.equals('income'),
-        ))
-        .getSingleOrNull();
-
-    if (existing != null) return existing;
-
-    final id = await into(categories).insert(
-      CategoriesCompanion.insert(
-        name: preferredName ?? 'Gaji',
+  Future<Category> getOrCreateIncomeCategory({String? preferredName}) =>
+      _getOrCreateCategory(
         type: 'income',
-        icon: const Value('payments'),
-        iconColor: const Value(0xFF10B981),
-        isDefault: const Value(true),
-        sortOrder: const Value(1),
-      ),
-    );
-
-    return (select(categories)..where((tbl) => tbl.id.equals(id))).getSingle();
-  }
+        candidateNames: const ['Salary', 'Gaji', 'Income', 'Pemasukan'],
+        fallbackName: 'Gaji',
+        preferredName: preferredName,
+        icon: 'payments',
+        iconColor: 0xFF10B981,
+        sortOrder: 1,
+      );
 }

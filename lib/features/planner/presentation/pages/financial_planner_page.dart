@@ -1478,12 +1478,14 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
 
   Future<void> _handleToggleReceivedTarget(BuildContext context, FinancialTarget target) async {
     final isReceived = target.isReceivedForDate(DateTime.now());
+    final bool success;
     if (!isReceived) {
-      final success = await InflowClaimModal.show(context, target);
-      if (success) _loadData();
+      success = await InflowClaimModal.show(context, target);
     } else {
-      final success = await InflowClaimModal.showUnclaimConfirmation(context, target);
-      if (success) _loadData();
+      success = await InflowClaimModal.showUnclaimConfirmation(context, target);
+    }
+    if (success && mounted) {
+      await _loadData();
     }
   }
 
@@ -1493,12 +1495,14 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
 
   Future<void> _handleTogglePaidExpense(BuildContext context, PlannedExpense expense) async {
     final isPaid = expense.isPaidForDate(DateTime.now());
+    final bool success;
     if (!isPaid) {
-      final success = await BillPaymentModal.show(context, expense);
-      if (success) _loadData();
+      success = await BillPaymentModal.show(context, expense);
     } else {
-      final success = await BillPaymentModal.showUnmarkConfirmation(context, expense);
-      if (success) _loadData();
+      success = await BillPaymentModal.showUnmarkConfirmation(context, expense);
+    }
+    if (success && mounted) {
+      await _loadData();
     }
   }
 
@@ -2697,6 +2701,10 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
                                 startDate: selectedType == FinancialTargetType.interval ? selectedIntervalStartDate : null,
                                 isPrimaryAnchor: isAnchor,
                                 isEnabled: isEditing ? targetToEdit.isEnabled : true,
+                                isReceived: isEditing ? targetToEdit.isReceived : false,
+                                receivedTransactionId: isEditing ? targetToEdit.receivedTransactionId : null,
+                                receivedWalletId: isEditing ? targetToEdit.receivedWalletId : null,
+                                receivedDate: isEditing ? targetToEdit.receivedDate : null,
                                 createdAt: isEditing ? targetToEdit.createdAt : DateTime.now(),
                               );
 
@@ -3488,6 +3496,9 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
                                 isPaid: expenseToEdit?.isPaid ?? false,
                                 isEnabled: expenseToEdit?.isEnabled ?? true,
                                 remindNotification: remindNotification,
+                                paidTransactionId: expenseToEdit?.paidTransactionId,
+                                paidWalletId: expenseToEdit?.paidWalletId,
+                                paidDate: expenseToEdit?.paidDate,
                                 createdAt: expenseToEdit?.createdAt ?? DateTime.now(),
                               );
 

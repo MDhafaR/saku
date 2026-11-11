@@ -36,15 +36,14 @@ class BillPaymentModal {
 
     Wallet selectedWallet = allWallets.first;
     DateTime paymentDate = DateTime.now();
+    bool isSubmitting = false;
     final noteController = TextEditingController(
       text: l10n.isIndonesian
           ? 'Pembayaran tagihan ${expense.title}'
           : 'Bill payment: ${expense.title}',
     );
 
-    bool paymentSuccess = false;
-
-    await showModalBottomSheet<void>(
+    final paid = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -64,7 +63,9 @@ class BillPaymentModal {
 
           final isBalanceInsufficient = selectedWallet.currentBalance < expense.amount;
 
-          return Container(
+          return PopScope(
+            canPop: !isSubmitting,
+            child: Container(
             decoration: BoxDecoration(
               color: cs.surface,
               borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
@@ -419,7 +420,7 @@ class BillPaymentModal {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.pop(sheetCtx),
+                            onPressed: isSubmitting ? null : () => Navigator.pop(sheetCtx, false),
                             style: OutlinedButton.styleFrom(
                               padding: EdgeInsets.symmetric(vertical: 14.h),
                               shape: RoundedRectangleBorder(
@@ -441,16 +442,33 @@ class BillPaymentModal {
                         Expanded(
                           flex: 2,
                           child: ElevatedButton(
-                            onPressed: () async {
-                              Navigator.pop(sheetCtx);
-                              paymentSuccess = await _executePayBill(
-                                context,
-                                expense: expense,
-                                wallet: selectedWallet,
-                                paymentDate: paymentDate,
-                                note: noteController.text.trim(),
-                              );
-                            },
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                                    setSheetState(() => isSubmitting = true);
+                                    try {
+                                      await _executePayBill(
+                                        expense: expense,
+                                        wallet: selectedWallet,
+                                        paymentDate: paymentDate,
+                                        note: noteController.text.trim(),
+                                        isIndonesian: sheetL10n.isIndonesian,
+                                      );
+                                      if (sheetCtx.mounted) {
+                                        Navigator.pop(sheetCtx, true);
+                                      }
+                                    } catch (e) {
+                                      if (sheetCtx.mounted) {
+                                        setSheetState(() => isSubmitting = false);
+                                        SakuToast.showError(
+                                          sheetCtx,
+                                          sheetL10n.isIndonesian
+                                              ? 'Gagal membayar tagihan: $e'
+                                              : 'Failed to pay bill: $e',
+                                        );
+                                      }
+                                    }
+                                  },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: cs.primary,
                               foregroundColor: cs.onPrimary,
@@ -463,7 +481,17 @@ class BillPaymentModal {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.check_circle_rounded, size: 18.sp),
+                                if (isSubmitting)
+                                  SizedBox(
+                                    width: 16.sp,
+                                    height: 16.sp,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: cs.onPrimary,
+                                    ),
+                                  )
+                                else
+                                  Icon(Icons.check_circle_rounded, size: 18.sp),
                                 SizedBox(width: 8.w),
                                 Text(
                                   sheetL10n.isIndonesian ? 'Bayar & Catat' : 'Pay & Record',
@@ -482,22 +510,33 @@ class BillPaymentModal {
                 ),
               ),
             ),
+          ),
           );
         },
       ),
     );
 
-    return paymentSuccess;
+    if (paid != true) return false;
+
+    if (context.mounted) {
+      final formattedAmount = CurrencyFormatter.format(expense.amount.toStringAsFixed(0));
+      SakuToast.showSuccess(
+        context,
+        l10n.isIndonesian
+            ? 'Tagihan "${expense.title}" (-Rp $formattedAmount) berhasil dibayar via ${selectedWallet.name}.'
+            : 'Bill "${expense.title}" (-Rp $formattedAmount) paid via ${selectedWallet.name}.',
+      );
+    }
+    return true;
   }
 
-  static Future<bool> _executePayBill(
-    BuildContext context, {
+  static Future<void> _executePayBill({
     required PlannedExpense expense,
     required Wallet wallet,
     required DateTime paymentDate,
     required String note,
+    required bool isIndonesian,
   }) async {
-    final l10n = context.l10n;
     final db = locator<AppDatabase>();
     final category = await db.categoryDao.getOrCreateBillsCategory();
 
@@ -513,7 +552,7 @@ class BillPaymentModal {
 
     final finalNote = note.isNotEmpty
         ? note
-        : (l10n.isIndonesian
+        : (isIndonesian
             ? 'Pembayaran tagihan: ${expense.title}'
             : 'Bill payment: ${expense.title}');
 
@@ -541,16 +580,6 @@ class BillPaymentModal {
 
     // 3. Perbarui widget
     await SakuHomeWidgetService.updateAllWidgets(db);
-
-    if (!context.mounted) return true;
-    final formattedAmount = CurrencyFormatter.format(expense.amount.toStringAsFixed(0));
-    SakuToast.showSuccess(
-      context,
-      l10n.isIndonesian
-          ? 'Tagihan "${expense.title}" (-Rp $formattedAmount) berhasil dibayar via ${wallet.name}.'
-          : 'Bill "${expense.title}" (-Rp $formattedAmount) paid via ${wallet.name}.',
-    );
-    return true;
   }
 
   /// Menampilkan modal konfirmasi pembatalan status lunas

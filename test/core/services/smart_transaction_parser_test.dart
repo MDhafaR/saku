@@ -463,6 +463,78 @@ Done
       expect(results.first.date?.month, 10);
       expect(results.first.date?.year, 2026);
     });
+
+    test('16. Kasus OCR Struk Jago Syariah: proteksi nomor rekening 504105520384 & misread Rp5,000 / Rpl8.500 / Rp5 000', () {
+      // Skenario 1a: Screenshot 1 dengan OCR misread 'Rpl8.500' / 'Rpl8,500' dan footer samar
+      const jagoOcrMisread1 = '''
+Syariah
+SULAIMAN SALEH
+Jago • 504105520384
+Rpl8,500
+01 Dec 2026, 09:06 WIB
+''';
+      final res1 = parser.parse(jagoOcrMisread1);
+      expect(res1.length, 1);
+      expect(res1.first.amount, 18500.0);
+      expect(res1.first.wallet, 'Jago');
+      expect(res1.first.note, '');
+      expect(res1.first.date?.day, 1);
+      expect(res1.first.date?.month, 12);
+
+      // Skenario 1b: Struk bank tanpa nominal terbaca sama sekali tidak boleh mengambil nomor rekening 504105520384
+      const jagoMissingAmount = '''
+Jago Syariah
+SULAIMAN SALEH
+Jago • 504105520384
+Transaction ID
+261201-K68X-HKG9UJ
+Account Source
+MUHAMMAD DHAFA RAMADHANI
+Jago 508462775017
+01 Dec 2026, 09:06 WIB
+''';
+      final resMissing = parser.parse(jagoMissingAmount);
+      expect(resMissing.length, 1);
+      expect(resMissing.first.amount, 0.0);
+      expect(resMissing.first.wallet, 'Jago');
+      expect(resMissing.first.note, '');
+
+      // Skenario 2a: Screenshot 2 Jago Syariah QRIS 'Rp5.000' dibaca OCR sebagai koma 'Rp5,000'
+      const jagoQrisComma = '''
+Jago Syariah
+DKM Syamsul Ulum
+QRIS - D...
+Rp5,000
+Merchant PAN
+936005030000041712
+18 Dec 2026, 12:07 WIB
+''';
+      final res2a = parser.parse(jagoQrisComma);
+      expect(res2a.length, 1);
+      expect(res2a.first.amount, 5000.0);
+      expect(res2a.first.wallet, 'Jago');
+      expect(res2a.first.note, '');
+
+      // Skenario 2b: Jago Syariah QRIS 'Rp5.000' dibaca OCR sebagai spasi 'Rp5 000' / 'Rp5. 000'
+      const jagoQrisSpace = '''
+Jago Syariah
+DKM Syamsul Ulum
+Rp5 000
+Account Bank
+Jago 508462775017
+18 Dec 2026, 12:07 WIB
+''';
+      final res2b = parser.parse(jagoQrisSpace);
+      expect(res2b.length, 1);
+      expect(res2b.first.amount, 5000.0);
+      expect(res2b.first.wallet, 'Jago');
+      expect(res2b.first.note, '');
+
+      // Skenario 3: General fallback tidak boleh mengambil nomor rekening 12 digit
+      final generalOnlyAccount = parser.parse('Transfer ke Budi rekening 504105520384');
+      expect(generalOnlyAccount.length, 1);
+      expect(generalOnlyAccount.first.amount, isNull);
+    });
   });
 }
 

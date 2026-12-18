@@ -16,6 +16,9 @@ class SmartTransactionParser {
       if (receiptIntent != null) {
         return [receiptIntent];
       }
+      // Jangan pernah fallback ke segmentasi narasi bebas untuk struk bank
+      // agar nomor rekening/ID referensi tidak terbaca sebagai nominal transaksi.
+      return [];
     }
 
     // 3. Partisi teks berdasarkan deteksi nominal (multi-transaksi)
@@ -148,9 +151,9 @@ class SmartTransactionParser {
 
   /// Menemukan semua match nominal dalam teks
   List<Match> _findAmountMatches(String text) {
-    // Format: Rp25.000, Rp 25.000, 25.000, 25rb, 25ribu, 25k, 1.5jt, 1,5 juta
+    // Format: Rp25.000, Rp5,000, Rp 25.000, 25.000, 25rb, 25ribu, 25k, 1.5jt, 1,5 juta
     final amountPattern = RegExp(
-      r'(?:Rp\.?\s*)?\b\d{1,3}(?:\.\d{3})+(?:,\d+)?\b|(?:Rp\.?\s*)?\b\d+(?:[.,]\d+)?\s*(?:juta|jt|million|ribu|rb|k)\b|(?:Rp\.?\s*)\d+\b',
+      r'(?:Rp\.?\s*)?\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\b|(?:Rp\.?\s*)?\b\d+(?:[.,]\d+)?\s*(?:juta|jt|million|ribu|rb|k)\b|(?:Rp\.?\s*)\d{1,9}\b',
       caseSensitive: false,
     );
     return amountPattern.allMatches(text).toList();
@@ -521,10 +524,61 @@ class SmartTransactionParser {
     return note[0].toUpperCase() + note.substring(1);
   }
 
+  /// Menormalisasi karakter OCR yang mirip angka (l/I/| -> 1, O/o -> 0) tepat setelah awalan "Rp"
+  /// hanya jika token tersebut benar-benar berbentuk nominal uang.
+  String _normalizeOcrCurrencyTokens(String text) {
+    return text.replaceAllMapped(
+      RegExp(r'\b(Rp\.?[ \t]*)([0-9.,lI|Oo]+)\b'),
+      (match) {
+        final prefix = match.group(1)!;
+        final token = match.group(2)!;
+        final asciiDigitsCount = RegExp(r'\d').allMatches(token).length;
+        final looksLikeGrouped = RegExp(r'^[0-9lI|Oo]{1,3}(?:[.,][0-9lI|Oo]{3})+$').hasMatch(token);
+        if (asciiDigitsCount < 2 && !looksLikeGrouped) {
+          return match.group(0)!;
+        }
+        final fixed = token
+            .replaceAll('l', '1')
+            .replaceAll('I', '1')
+            .replaceAll('|', '1')
+            .replaceAll('O', '0')
+            .replaceAll('o', '0');
+        return '$prefix$fixed';
+      },
+    );
+  }
+
+  /// Mengonversi token angka berpemisah ribuan (titik, koma, atau spasi OCR) menjadi double.
+  double? _parseFormattedAmountToken(String raw) {
+    final compact = raw.replaceAll(RegExp(r'[ \t]+'), '').trim();
+    if (compact.isEmpty) return null;
+
+    // 1. Ribuan bertitik Indonesia (misal: "18.500", "1.500.000", "18.500,50")
+    if (RegExp(r'^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$').hasMatch(compact)) {
+      final clean = compact.replaceAll('.', '').replaceAll(',', '.');
+      return double.tryParse(clean);
+    }
+
+    // 2. Ribuan berkoma hasil OCR / format internasional (misal: "5,000", "18,500", "18,500.50")
+    if (RegExp(r'^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$').hasMatch(compact)) {
+      final clean = compact.replaceAll(',', '');
+      return double.tryParse(clean);
+    }
+
+    // 3. Spasi OCR yang sebelumnya dihilangkan (misal "5 000" -> "5000")
+    if (RegExp(r'^\d+$').hasMatch(compact)) {
+      return double.tryParse(compact);
+    }
+
+    return double.tryParse(compact.replaceAll(',', '.'));
+  }
+
   /// Ekstraksi nilai nominal double dari kalimat
   double? _extractAmount(String text) {
+    final normalized = _normalizeOcrCurrencyTokens(text);
+
     // 1. Kasus dengan satuan juta: "1.5 jt", "2 juta", "1,5juta"
-    final jtMatch = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:juta|jt|million)\b', caseSensitive: false).firstMatch(text);
+    final jtMatch = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:juta|jt|million)\b', caseSensitive: false).firstMatch(normalized);
     if (jtMatch != null) {
       final numStr = jtMatch.group(1)!.replaceAll(',', '.');
       final val = double.tryParse(numStr);
@@ -532,34 +586,73 @@ class SmartTransactionParser {
     }
 
     // 2. Kasus dengan satuan ribu: "25rb", "25 ribu", "50k", "10.5 rb"
-    final rbMatch = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:ribu|rb|k)\b', caseSensitive: false).firstMatch(text);
+    final rbMatch = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:ribu|rb|k)\b', caseSensitive: false).firstMatch(normalized);
     if (rbMatch != null) {
       final numStr = rbMatch.group(1)!.replaceAll(',', '.');
       final val = double.tryParse(numStr);
       if (val != null) return val * 1000;
     }
 
-    // 3. Format ribuan bertitik: "Rp25.000", "25.000", "1.500.000"
-    final thousandMatch = RegExp(r'(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?)', caseSensitive: false).firstMatch(text);
-    if (thousandMatch != null) {
-      final cleanNum = thousandMatch.group(1)!.replaceAll('.', '').replaceAll(',', '.');
-      final val = double.tryParse(cleanNum);
-      if (val != null) return val;
+    // 3. Format ribuan berawalan "Rp" (mendukung titik, koma, atau spasi antar ribuan pada baris sama)
+    final rpGroupedMatch = RegExp(
+      r'Rp\.?[ \t]*(\d{1,3}(?:(?:[ \t]*[.,][ \t]*|[ \t]+)\d{3})+(?:[.,]\d{1,2})?)(?!\d)',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    if (rpGroupedMatch != null) {
+      final val = _parseFormattedAmountToken(rpGroupedMatch.group(1)!);
+      if (val != null && val > 0 && val < 10000000000) return val;
     }
 
-    // 4. Format angka polos: "Rp 25000", "sebesar 50000"
-    final plainMatch = RegExp(r'(?:Rp\.?\s*|sebesar\s+|seharga\s+|sejumlah\s+)(\d+)\b', caseSensitive: false).firstMatch(text);
+    // 4. Format ribuan bertitik/berkoma tanpa "Rp": "25.000", "5,000", "1.500.000"
+    final thousandMatch = RegExp(
+      r'(?<!\d)(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?)(?!\d)',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    if (thousandMatch != null) {
+      final val = _parseFormattedAmountToken(thousandMatch.group(1)!);
+      if (val != null && val > 0 && val < 10000000000) return val;
+    }
+
+    // 5. Format angka polos berawalan eksplisit: "Rp 25000", "sebesar 50000" (maksimal 9 digit agar tidak menangkap no rekening)
+    final plainMatch = RegExp(r'(?:Rp\.?\s*|sebesar\s+|seharga\s+|sejumlah\s+)(\d{1,9})\b', caseSensitive: false).firstMatch(normalized);
     if (plainMatch != null) {
       return double.tryParse(plainMatch.group(1)!);
     }
 
-    // 5. Fallback angka apa saja di atas 100
-    final anyNumMatch = RegExp(r'\b(\d{4,})\b').firstMatch(text);
-    if (anyNumMatch != null) {
-      return double.tryParse(anyNumMatch.group(1)!);
+    // 6. Fallback angka 4-9 digit yang bukan tahun tanggal, ID bertanda '-', atau nomor rekening/akun
+    for (final m in RegExp(r'\b(\d{4,9})\b').allMatches(normalized)) {
+      if (_isLikelyNonAmountDigits(normalized, m)) continue;
+      final val = double.tryParse(m.group(1)!);
+      if (val != null && val > 0) return val;
     }
 
     return null;
+  }
+
+  bool _isLikelyNonAmountDigits(String text, Match match) {
+    final beforeChar = match.start > 0 ? text[match.start - 1] : '';
+    final afterChar = match.end < text.length ? text[match.end] : '';
+    if (beforeChar == '-' || afterChar == '-' || beforeChar == '/' || afterChar == '/') {
+      return true;
+    }
+
+    final prefixStart = match.start >= 24 ? match.start - 24 : 0;
+    final prefix = text.substring(prefixStart, match.start).toLowerCase();
+    if (RegExp(r'(?:•|rekening|account|id|ref|pan|terminal|no\.?)\s*$').hasMatch(prefix)) {
+      return true;
+    }
+
+    final val = int.tryParse(match.group(1)!);
+    if (val != null && val >= 1900 && val <= 2099) {
+      if (RegExp(
+        r'\b(?:jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|nop|des|dec)[a-z]*\s*$',
+        caseSensitive: false,
+      ).hasMatch(prefix)) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /// Cek apakah kalimat mengindikasikan pemasukan
@@ -890,13 +983,13 @@ class SmartTransactionParser {
 
     // 1. Indikator kuat bukti / struk transaksi perbankan / QRIS (Bilingual: ID & EN)
     final hasReceiptHeader = RegExp(
-      r'\b(?:pembayaran\s+qris|qris\s+berhasil|transaksi\s+berhasil|transfer\s+berhasil|pembayaran\s+berhasil|kirim\s+uang\s+berhasil|bukti\s+transaksi|bukti\s+transfer|bukti\s+pembayaran|sumber\s+dana|rekening\s+sumber|rincian\s+transfer|resi\s+transfer|ref\s*id|nomor\s+referensi|no\.?\s*referensi|id\s+transaksi|merchant\s+name|nama\s+merchant|kode\s+transaksi|transaction\s+id|account\s+source|proof\s+of\s+transaction|sending\s+money\s+success|sending\s+money|share\s+receipt|see\s+details|tanya\s+jago|this\s+receipt\s+is\s+legitimate|rekening\s+tujuan|bank\s+tujuan|tujuan\s+transfer|transaction\s+success(?:ful)?|transfer\s+success(?:ful)?|payment\s+success(?:ful)?)\b',
+      r'\b(?:pembayaran\s+qris|qris\s+berhasil|transaksi\s+berhasil|transfer\s+berhasil|pembayaran\s+berhasil|kirim\s+uang\s+berhasil|bukti\s+transaksi|bukti\s+transfer|bukti\s+pembayaran|sumber\s+dana|rekening\s+sumber|rincian\s+transfer|resi\s+transfer|ref\s*id|nomor\s+referensi|no\.?\s*referensi|id\s+transaksi|merchant\s+name|nama\s+merchant|merchant\s+pan|customer\s+pan|kode\s+transaksi|transaction\s+id|account\s+source|account\s+bank|proof\s+of\s+transaction|sending\s+money\s+success|sending\s+money|share\s+receipt|see\s+details|tanya\s+jago|this\s+receipt\s+is\s+legitimate|rekening\s+tujuan|bank\s+tujuan|tujuan\s+transfer|transaction\s+success(?:ful)?|transfer\s+success(?:ful)?|payment\s+success(?:ful)?|transaction\s+date(?:\s*&\s*time)?)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
-    // 2. Kombinasi nama aplikasi perbankan / e-wallet + status berhasil / nominal
+    // 2. Kombinasi nama aplikasi perbankan / e-wallet + status berhasil / rekening / stempel waktu WIB
     final hasBankOrProduct = RegExp(
-      r'\b(?:qris|taplus|taplus\s+muda|taplus\s+bisnis|tahapan|tahapan\s+bca|tahapan\s+xpresi|britama|simpedes|livin|wondr|brimo|bca\s+mobile|bni\s+mobile|byond|jago|bank\s+jago|jago\s+syariah|kantong\s+jago|gopay|ovo|dana|shopeepay|spay|linkaja|seabank|jenius|bca|bni|bri|mandiri|bsi|cimb|blu)\b',
+      r'\b(?:qris|taplus|taplus\s+muda|taplus\s+bisnis|tahapan|tahapan\s+bca|tahapan\s+xpresi|britama|simpedes|livin|wondr|brimo|bca\s+mobile|bni\s+mobile|byond|jago|bank\s+jago|jago\s+syariah|kantong\s+jago|syariah|gopay|ovo|dana|shopeepay|spay|linkaja|seabank|jenius|bca|bni|bri|mandiri|bsi|cimb|blu)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
@@ -905,13 +998,21 @@ class SmartTransactionParser {
       caseSensitive: false,
     ).hasMatch(lower);
 
-    return hasReceiptHeader || (hasBankOrProduct && hasSuccessStatus && (lower.contains('rp') || RegExp(r'\d{1,3}(?:\.\d{3})+').hasMatch(lower)));
+    final hasBankAccountOrTimeStamp = RegExp(r'\b\d{10,16}\b').hasMatch(lower) ||
+        RegExp(r'\b(?:wib|wita|wit)\b', caseSensitive: false).hasMatch(lower);
+
+    final hasAnyAmountHint = lower.contains('rp') ||
+        RegExp(r'\d{1,3}(?:[.,]\d{3})+').hasMatch(lower);
+
+    return hasReceiptHeader ||
+        (hasBankOrProduct &&
+            (hasSuccessStatus || hasBankAccountOrTimeStamp) &&
+            hasAnyAmountHint);
   }
 
   /// Parsing khusus untuk struk / bukti pembayaran perbankan & QRIS
   VoiceIntentModel? _parseBankingReceipt(String text) {
     final amount = _extractReceiptAmount(text);
-    if (amount == null || amount <= 0) return null;
 
     final date = _extractDate(text);
     final wallet = _extractWallet(text);
@@ -919,17 +1020,18 @@ class SmartTransactionParser {
 
     // Deteksi apakah ini transfer antar bank / rekening vs belanja / QRIS
     final isTransfer = RegExp(
-      r'\b(?:transfer\s+berhasil|bukti\s+transfer|rincian\s+transfer|resi\s+transfer|tujuan\s+transfer|rekening\s+tujuan|bank\s+tujuan|sending\s+money|send\s+money|kirim\s+uang|account\s+source)\b',
+      r'\b(?:transfer\s+berhasil|bukti\s+transfer|rincian\s+transfer|resi\s+transfer|tujuan\s+transfer|rekening\s+tujuan|bank\s+tujuan|sending\s+money|send\s+money|kirim\s+uang|account\s+source|account\s+bank)\b',
       caseSensitive: false,
     ).hasMatch(lower);
 
     final category = _detectCategory(lower, isIncome: false);
+    final safeAmount = (amount != null && amount > 0) ? amount : 0.0;
 
     if (isTransfer) {
       return VoiceIntentModel(
         feature: 'transaksi',
         type: 'expense',
-        amount: amount,
+        amount: safeAmount,
         category: 'Lainnya',
         wallet: wallet,
         note: '', // Sengaja dikosongkan agar pengguna dapat mengisi sendiri keperluan transaksinya
@@ -941,7 +1043,7 @@ class SmartTransactionParser {
     return VoiceIntentModel(
       feature: 'transaksi',
       type: 'expense',
-      amount: amount,
+      amount: safeAmount,
       category: category != 'Lainnya' ? category : null,
       wallet: wallet,
       note: '', // Sengaja dikosongkan sesuai permintaan user agar dapat diisi manual
@@ -951,32 +1053,37 @@ class SmartTransactionParser {
 
   /// Ekstraksi nominal utama dari struk pembayaran dengan proteksi nomor rekening / ID
   double? _extractReceiptAmount(String text) {
-    // 1. Prioritas Utama: Cari nominal dengan format "Rp17.000" atau "Rp 17.000" dengan pemisah ribuan bertitik
-    final dottedRpMatches = RegExp(r'Rp\.?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?)', caseSensitive: false).allMatches(text);
-    for (final m in dottedRpMatches) {
-      final clean = m.group(1)!.replaceAll('.', '').replaceAll(',', '.');
-      final val = double.tryParse(clean);
+    final normalized = _normalizeOcrCurrencyTokens(text);
+
+    // 1. Prioritas Utama: "Rp18.500", "Rp5.000", maupun varian OCR "Rp5,000", "Rp 5. 000", "Rp5 000"
+    final groupedRpMatches = RegExp(
+      r'Rp\.?[ \t]*(\d{1,3}(?:(?:[ \t]*[.,][ \t]*|[ \t]+)\d{3})+(?:[.,]\d{1,2})?)(?!\d)',
+      caseSensitive: false,
+    ).allMatches(normalized);
+    for (final m in groupedRpMatches) {
+      final val = _parseFormattedAmountToken(m.group(1)!);
       if (val != null && val > 0 && val < 10000000000) {
         return val;
       }
     }
 
-    // 2. Format baris Total / Nominal / Jumlah / Amount dengan titik ribuan atau angka wajar
+    // 2. Format baris Total / Nominal / Jumlah / Amount dengan pemisah ribuan atau angka wajar
     final labelMatch = RegExp(
-      r'(?:total\s+(?:pembayaran|bayar|transaksi)|nominal|jumlah\s+(?:transfer|pembayaran)|total|amount|transfer\s+amount)\s*[:=]?\s*(?:Rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+)',
+      r'(?:total\s+(?:pembayaran|bayar|transaksi)|nominal|jumlah\s+(?:transfer|pembayaran)|total|amount|transfer\s+amount)\s*[:=]?\s*(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+)',
       caseSensitive: false,
-    ).firstMatch(text);
+    ).firstMatch(normalized);
     if (labelMatch != null) {
-      final clean = labelMatch.group(1)!.replaceAll('.', '').replaceAll(',', '.');
-      final val = double.tryParse(clean);
-      // Validasi agar bukan nomor rekening (rekening biasanya >= 10 digit tanpa titik)
-      if (val != null && val > 0 && (clean.length <= 9 || labelMatch.group(1)!.contains('.'))) {
+      final raw = labelMatch.group(1)!;
+      final val = _parseFormattedAmountToken(raw);
+      final digitsOnly = raw.replaceAll(RegExp(r'[^\d]'), '');
+      // Validasi agar bukan nomor rekening / PAN (rekening biasanya >= 10 digit tanpa pemisah)
+      if (val != null && val > 0 && (digitsOnly.length <= 9 || raw.contains('.') || raw.contains(','))) {
         return val;
       }
     }
 
-    // 3. Cari Rp angka polos (maksimal 9 digit agar tidak menangkap nomor rekening/telepon)
-    final plainRpMatches = RegExp(r'Rp\.?\s*(\d{3,9})\b', caseSensitive: false).allMatches(text);
+    // 3. Cari Rp angka polos (3-9 digit agar tidak menangkap noise 1-2 digit atau nomor rekening)
+    final plainRpMatches = RegExp(r'Rp\.?\s*(\d{3,9})\b', caseSensitive: false).allMatches(normalized);
     for (final m in plainRpMatches) {
       final val = double.tryParse(m.group(1)!);
       if (val != null && val > 0) {
@@ -984,18 +1091,17 @@ class SmartTransactionParser {
       }
     }
 
-    // 4. Fallback ke format ribuan bertitik tanpa Rp jika ada (misal: "17.000")
-    final dottedNoRp = RegExp(r'\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?)\b').allMatches(text);
-    for (final m in dottedNoRp) {
-      final clean = m.group(1)!.replaceAll('.', '').replaceAll(',', '.');
-      final val = double.tryParse(clean);
+    // 4. Fallback ke format ribuan bertitik atau berkoma tanpa Rp (misal: "18.500", "5,000")
+    final groupedNoRp = RegExp(r'(?<!\d)(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?)(?!\d)').allMatches(normalized);
+    for (final m in groupedNoRp) {
+      final val = _parseFormattedAmountToken(m.group(1)!);
       if (val != null && val >= 100 && val < 10000000000) {
         return val;
       }
     }
 
     // 5. Fallback ke general amount extractor dengan proteksi nomor rekening (>9 digit)
-    final fallback = _extractAmount(text);
+    final fallback = _extractAmount(normalized);
     if (fallback != null && fallback < 1000000000) {
       return fallback;
     }

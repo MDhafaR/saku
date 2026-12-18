@@ -11,6 +11,7 @@ import '../../../planner/presentation/pages/financial_planner_page.dart';
 import '../../../debts/presentation/pages/debts_page.dart';
 import '../../../settings/presentation/pages/settings_page.dart';
 import '../../../transactions/presentation/pages/add_transaction_page.dart';
+import '../../../../core/presentation/components/saku_toast.dart';
 import '../../widgets/animated_fab.dart';
 
 class OnboardingWrapper extends StatelessWidget {
@@ -83,6 +84,9 @@ class _MainAppContentState extends State<MainAppContent> {
               child: CurvedNavigationBar(
                 index: _currentIndex,
                 onTap: (index) {
+                  if (_currentIndex != index) {
+                    SakuToast.dismiss();
+                  }
                   setState(() {
                     _currentIndex = index;
                   });

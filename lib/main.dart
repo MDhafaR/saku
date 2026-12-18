@@ -6,6 +6,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'core/injection.dart';
+import 'core/presentation/components/saku_toast.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_service.dart';
 import 'core/localization/language_service.dart';
@@ -166,6 +167,7 @@ class SakuApp extends StatelessWidget {
         builder: (context, themeMode) => BlocBuilder<LanguageCubit, Locale>(
           builder: (context, currentLocale) => MaterialApp(
             navigatorKey: rootNavigatorKey,
+            navigatorObservers: [SakuToast.routeObserver],
             title: 'Saku',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.lightTheme,

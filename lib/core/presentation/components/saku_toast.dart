@@ -9,6 +9,14 @@ enum SakuToastType { success, error, info, warning }
 /// scoped to the active route so it does not bleed or duplicate across screen navigation.
 class SakuToast {
   static OverlayEntry? _currentEntry;
+  static Timer? _dismissTimer;
+  static GlobalKey<_SakuToastWidgetState>? _currentKey;
+  static int _activeToken = 0;
+  static bool _allowImmediateNavigation = false;
+
+  /// Attach to [MaterialApp.navigatorObservers] so stale toasts dismiss cleanly
+  /// when the user navigates to another screen on subsequent frames.
+  static final NavigatorObserver routeObserver = _SakuToastRouteObserver();
 
   /// Explicitly dismiss any currently visible toast immediately.
   static void dismiss() {
@@ -16,10 +24,40 @@ class SakuToast {
   }
 
   static void _dismissCurrent() {
-    try {
-      _currentEntry?.remove();
-    } catch (_) {}
+    _activeToken++;
+    _allowImmediateNavigation = false;
+    _dismissTimer?.cancel();
+    _dismissTimer = null;
+    _currentKey = null;
+
+    final entry = _currentEntry;
     _currentEntry = null;
+    if (entry != null && entry.mounted) {
+      try {
+        entry.remove();
+      } catch (_) {}
+    }
+  }
+
+  static void _removeEntryIfCurrent(int token, OverlayEntry entry) {
+    if (_activeToken != token) return;
+    _dismissTimer?.cancel();
+    _dismissTimer = null;
+    if (_currentEntry == entry) {
+      _currentEntry = null;
+      _currentKey = null;
+    }
+    if (entry.mounted) {
+      try {
+        entry.remove();
+      } catch (_) {}
+    }
+  }
+
+  static void _handleNavigationEvent() {
+    if (_currentEntry == null) return;
+    if (_allowImmediateNavigation) return;
+    _dismissCurrent();
   }
 
   static void show(
@@ -33,10 +71,8 @@ class SakuToast {
   }) {
     _dismissCurrent();
 
-    // Use local overlay (rootOverlay: false) so toast stays strictly inside the
-    // current route and does NOT bleed into or duplicate over newly pushed pages.
-    final overlay = Overlay.maybeOf(context, rootOverlay: false) ??
-        Overlay.maybeOf(context, rootOverlay: true);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true) ??
+        Overlay.maybeOf(context, rootOverlay: false);
 
     if (overlay == null) {
       final scaffoldMessenger = ScaffoldMessenger.maybeOf(context);
@@ -53,28 +89,54 @@ class SakuToast {
       return;
     }
 
-    late OverlayEntry entry;
+    final int token = ++_activeToken;
+    // Create GlobalKey ONCE outside OverlayEntry.builder so Overlay rebuilds
+    // (route push/pop, bottom sheets, MediaQuery/keyboard animations) never
+    // recreate State, replay entrance animations, or reset the dismiss timer.
+    final toastKey = GlobalKey<_SakuToastWidgetState>();
+    _currentKey = toastKey;
+    _allowImmediateNavigation = true;
+
+    late final OverlayEntry entry;
     entry = OverlayEntry(
       builder: (context) => _SakuToastWidget(
-        key: UniqueKey(),
+        key: toastKey,
         message: message,
         type: type,
-        duration: duration,
         action: action,
         topMargin: topMargin,
-        onDismiss: () {
-          if (_currentEntry == entry) {
-            try {
-              entry.remove();
-            } catch (_) {}
-            _currentEntry = null;
+        onDismissStarted: () {
+          if (_activeToken == token) {
+            _dismissTimer?.cancel();
+            _dismissTimer = null;
           }
         },
+        onDismissed: () => _removeEntryIfCurrent(token, entry),
       ),
     );
 
     _currentEntry = entry;
     overlay.insert(entry);
+
+    // Allow synchronous Navigator.pop right after SakuToast.showSuccess(...)
+    // in the same event turn, then clear flag at the end of this frame so any
+    // subsequent page navigation dismisses stale toasts cleanly.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_activeToken == token) {
+        _allowImmediateNavigation = false;
+      }
+    });
+
+    _dismissTimer = Timer(duration, () {
+      if (_activeToken != token) return;
+      _dismissTimer = null;
+      final state = _currentKey?.currentState;
+      if (state != null && state.mounted) {
+        state.dismiss();
+      } else {
+        _removeEntryIfCurrent(token, entry);
+      }
+    });
   }
 
   static void showSuccess(
@@ -146,22 +208,46 @@ class SakuToast {
   }
 }
 
+class _SakuToastRouteObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null) {
+      SakuToast._handleNavigationEvent();
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    SakuToast._handleNavigationEvent();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    SakuToast._handleNavigationEvent();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    SakuToast._handleNavigationEvent();
+  }
+}
+
 class _SakuToastWidget extends StatefulWidget {
   final String message;
   final SakuToastType type;
-  final Duration duration;
   final Widget? action;
   final double topMargin;
-  final VoidCallback onDismiss;
+  final VoidCallback onDismissStarted;
+  final VoidCallback onDismissed;
 
   const _SakuToastWidget({
     super.key,
     required this.message,
     required this.type,
-    required this.duration,
     this.action,
     required this.topMargin,
-    required this.onDismiss,
+    required this.onDismissStarted,
+    required this.onDismissed,
   });
 
   @override
@@ -173,8 +259,8 @@ class _SakuToastWidgetState extends State<_SakuToastWidget>
   late final AnimationController _controller;
   late final Animation<Offset> _slideAnimation;
   late final Animation<double> _fadeAnimation;
-  Timer? _autoDismissTimer;
   bool _isDismissing = false;
+  bool _hasAnimatedIn = false;
 
   @override
   void initState() {
@@ -201,27 +287,27 @@ class _SakuToastWidgetState extends State<_SakuToastWidget>
       reverseCurve: Curves.easeIn,
     );
 
-    _controller.forward();
-
-    _autoDismissTimer = Timer(widget.duration, () {
-      _dismiss();
-    });
+    if (!_hasAnimatedIn) {
+      _hasAnimatedIn = true;
+      _controller.forward();
+    }
   }
 
-  void _dismiss() {
-    if (_isDismissing || !mounted) return;
+  void dismiss() {
+    if (_isDismissing) return;
     _isDismissing = true;
-    _autoDismissTimer?.cancel();
-    _controller.reverse().then((_) {
-      if (mounted) {
-        widget.onDismiss();
-      }
+    widget.onDismissStarted();
+    if (!mounted || !TickerMode.of(context)) {
+      widget.onDismissed();
+      return;
+    }
+    _controller.reverse().whenComplete(() {
+      widget.onDismissed();
     });
   }
 
   @override
   void dispose() {
-    _autoDismissTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -269,10 +355,10 @@ class _SakuToastWidgetState extends State<_SakuToastWidget>
             behavior: HitTestBehavior.opaque,
             onVerticalDragUpdate: (details) {
               if (details.primaryDelta! < -2) {
-                _dismiss();
+                dismiss();
               }
             },
-            onTap: _dismiss,
+            onTap: dismiss,
             child: SlideTransition(
               position: _slideAnimation,
               child: FadeTransition(

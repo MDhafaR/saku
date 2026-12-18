@@ -37,6 +37,7 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
       TextEditingController(text: '0');
   bool _isNumpadVisible = false;
   bool _isLoading = true;
+  bool _isSaving = false;
 
   final FocusNode _noteFocusNode = FocusNode();
   final TextEditingController _noteController = TextEditingController();
@@ -471,6 +472,7 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
   }
 
   Future<void> _saveAdjustment() async {
+    if (_isSaving) return;
     final l10n = context.l10n;
     if (_selectedWallet == null) return;
     if (_diff == 0) {
@@ -478,51 +480,58 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
       return;
     }
 
-    final type = _isIncome ? 'income' : 'expense';
-    final category = await _db.categoryDao.getOrCreateAdjustmentCategory(type);
+    setState(() => _isSaving = true);
+    try {
+      final type = _isIncome ? 'income' : 'expense';
+      final category = await _db.categoryDao.getOrCreateAdjustmentCategory(type);
 
-    final fullDateTime = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedTime.hour,
-      _selectedTime.minute,
-    );
+      final fullDateTime = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        _selectedTime.hour,
+        _selectedTime.minute,
+      );
 
-    final noteText = _noteController.text.trim();
-    final descriptionText = noteText.isNotEmpty
-        ? noteText
-        : (_isIncome
-            ? (l10n.isIndonesian ? 'Penyesuaian Masuk' : 'Adjustment In')
-            : (l10n.isIndonesian ? 'Penyesuaian Keluar' : 'Adjustment Out'));
+      final noteText = _noteController.text.trim();
+      final descriptionText = noteText.isNotEmpty
+          ? noteText
+          : (_isIncome
+              ? (l10n.isIndonesian ? 'Penyesuaian Masuk' : 'Adjustment In')
+              : (l10n.isIndonesian ? 'Penyesuaian Keluar' : 'Adjustment Out'));
 
-    final detailedNote = l10n.isIndonesian
-        ? 'Penyesuaian saldo ${_selectedWallet!.name} dari Rp ${CurrencyFormatter.format(_currentBalance.toStringAsFixed(0))} ke Rp ${CurrencyFormatter.format(_targetBalance.toStringAsFixed(0))}${noteText.isNotEmpty ? ' ($noteText)' : ''}'
-        : 'Balance adjustment ${_selectedWallet!.name} from Rp ${CurrencyFormatter.format(_currentBalance.toStringAsFixed(0))} to Rp ${CurrencyFormatter.format(_targetBalance.toStringAsFixed(0))}${noteText.isNotEmpty ? ' ($noteText)' : ''}';
+      final detailedNote = l10n.isIndonesian
+          ? 'Penyesuaian saldo ${_selectedWallet!.name} dari Rp ${CurrencyFormatter.format(_currentBalance.toStringAsFixed(0))} ke Rp ${CurrencyFormatter.format(_targetBalance.toStringAsFixed(0))}${noteText.isNotEmpty ? ' ($noteText)' : ''}'
+          : 'Balance adjustment ${_selectedWallet!.name} from Rp ${CurrencyFormatter.format(_currentBalance.toStringAsFixed(0))} to Rp ${CurrencyFormatter.format(_targetBalance.toStringAsFixed(0))}${noteText.isNotEmpty ? ' ($noteText)' : ''}';
 
-    await _db.transactionDao.createTransaction(
-      TransactionsCompanion(
-        walletId: Value(_selectedWallet!.id),
-        categoryId: Value(category.id),
-        amount: Value(_absDiff),
-        type: Value(type),
-        description: Value(descriptionText),
-        note: Value(detailedNote),
-        transactionDate: Value(fullDateTime),
-      ),
-    );
+      await _db.transactionDao.createTransaction(
+        TransactionsCompanion(
+          walletId: Value(_selectedWallet!.id),
+          categoryId: Value(category.id),
+          amount: Value(_absDiff),
+          type: Value(type),
+          description: Value(descriptionText),
+          note: Value(detailedNote),
+          transactionDate: Value(fullDateTime),
+        ),
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    SakuToast.showSuccess(
-      context,
-      l10n.balanceAdjustedSuccess(
-        _selectedWallet!.name,
-        CurrencyFormatter.format(_targetBalance.toStringAsFixed(0)),
-      ),
-    );
+      SakuToast.showSuccess(
+        context,
+        l10n.balanceAdjustedSuccess(
+          _selectedWallet!.name,
+          CurrencyFormatter.format(_targetBalance.toStringAsFixed(0)),
+        ),
+      );
 
-    Navigator.pop(context, true);
+      Navigator.pop(context, true);
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
   }
 
   @override
@@ -1194,7 +1203,7 @@ class _AdjustBalancePageState extends State<AdjustBalancePage> {
 
   Widget _buildBottomButton(ColorScheme cs, bool isDark) {
     final l10n = context.l10n;
-    final canSave = _diff != 0 && _selectedWallet != null;
+    final canSave = !_isSaving && _diff != 0 && _selectedWallet != null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(16.w, 4.h, 16.w, 12.h),

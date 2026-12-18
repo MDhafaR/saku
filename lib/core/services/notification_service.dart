@@ -89,7 +89,8 @@ class NotificationService {
   }
 
   /// Re-schedule all notifications from saved settings.
-  /// Called at app startup to ensure alarms persist across reboots.
+  /// Called at app startup to ensure alarms persist across reboots without
+  /// wiping unread notifications already delivered to the system status bar.
   Future<void> rescheduleNotifications() async {
     final settings = await loadReminderSettings();
     final bool isEnabled = settings['isEnabled'];
@@ -97,7 +98,7 @@ class NotificationService {
     final int messageType = settings['messageType'];
     final String customMessage = settings['customMessage'];
 
-    await cancelAllNotifications();
+    final Set<int> activeIds = <int>{};
 
     if (isEnabled) {
       String message = messageType == 0
@@ -113,6 +114,7 @@ class NotificationService {
         final hour = int.parse(parts[0]);
         final minute = int.parse(parts[1]);
 
+        activeIds.add(i);
         await scheduleDailyNotification(
           id: i,
           title: 'Pengingat Harian',
@@ -123,8 +125,23 @@ class NotificationService {
       }
     }
 
-    // Reschedule all active planned bill notifications
-    await rescheduleBillReminders();
+    // Reschedule all active planned bill notifications (including next cycle of paid recurring bills)
+    final billIds = await rescheduleBillReminders();
+    activeIds.addAll(billIds);
+
+    // Only cancel stale pending alarms that are no longer active, preserving
+    // unread notifications currently visible in the status bar.
+    try {
+      final pending =
+          await flutterLocalNotificationsPlugin.pendingNotificationRequests();
+      for (final req in pending) {
+        if (!activeIds.contains(req.id) && req.id != 998 && req.id != 999) {
+          await cancelNotification(req.id);
+        }
+      }
+    } catch (e) {
+      debugPrint('[NotificationService] Error pruning stale notifications: $e');
+    }
   }
 
   // ── Scheduled Bill Reminders ────────────────────────────────────────
@@ -133,7 +150,83 @@ class NotificationService {
     return 10000 + (expenseId.hashCode.abs() % 1000000);
   }
 
+  Future<AndroidScheduleMode> _resolveAndroidScheduleMode() async {
+    try {
+      final androidImplementation = flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      final canExact =
+          await androidImplementation?.canScheduleExactNotifications();
+      if (canExact == true) {
+        return AndroidScheduleMode.exactAllowWhileIdle;
+      }
+    } catch (_) {}
+    return AndroidScheduleMode.inexactAllowWhileIdle;
+  }
+
+  /// Pure helper for computing the next local reminder timestamp of a [PlannedExpense].
+  /// Returns `null` if reminders are disabled or no future occurrence exists.
+  static DateTime? computeNextBillReminderDateTime(
+    PlannedExpense expense, {
+    DateTime? now,
+    int hour = 8,
+    int minute = 0,
+  }) {
+    if (!expense.shouldScheduleReminder) return null;
+
+    final current = now ?? DateTime.now();
+    final fromDate = DateTime(current.year, current.month, current.day);
+    final nextOccur = expense.getNextOccurrence(fromDate);
+    if (nextOccur == null) return null;
+
+    DateTime scheduled = DateTime(
+      nextOccur.year,
+      nextOccur.month,
+      nextOccur.day,
+      hour,
+      minute,
+    );
+
+    if (scheduled.isBefore(current)) {
+      final isSameDay =
+          nextOccur.year == current.year &&
+          nextOccur.month == current.month &&
+          nextOccur.day == current.day;
+
+      if (isSameDay) {
+        if (expense.isRepeat || expense.isInterval) {
+          final futureOccur = expense.getNextOccurrence(
+            fromDate.add(const Duration(days: 1)),
+          );
+          if (futureOccur != null) {
+            scheduled = DateTime(
+              futureOccur.year,
+              futureOccur.month,
+              futureOccur.day,
+              hour,
+              minute,
+            );
+          } else {
+            return null;
+          }
+        } else {
+          scheduled = current.add(const Duration(seconds: 10));
+        }
+      } else {
+        return null;
+      }
+    }
+
+    return scheduled;
+  }
+
   Future<void> scheduleBillReminder(PlannedExpense expense) async {
+    if (!expense.shouldScheduleReminder) {
+      await cancelBillReminder(expense.id);
+      return;
+    }
+
     final tz.TZDateTime? scheduledDate = _getNextScheduledTimeForExpense(expense);
     final id = getBillNotificationId(expense.id);
 
@@ -153,6 +246,7 @@ class NotificationService {
     );
 
     try {
+      final scheduleMode = await _resolveAndroidScheduleMode();
       await flutterLocalNotificationsPlugin.zonedSchedule(
         id: id,
         title: title,
@@ -169,7 +263,7 @@ class NotificationService {
           ),
           iOS: DarwinNotificationDetails(),
         ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
       );
     } catch (e, stack) {
       debugPrint('[NotificationService] ERROR in scheduleBillReminder: $e');
@@ -182,11 +276,14 @@ class NotificationService {
     await cancelNotification(id);
   }
 
-  Future<void> rescheduleBillReminders() async {
+  Future<Set<int>> rescheduleBillReminders() async {
+    final Set<int> scheduledIds = <int>{};
     try {
       final expenses = await SpendingPlannerService.getPlannedExpenses();
       for (final expense in expenses) {
-        if (expense.remindNotification && expense.isEnabled && !expense.isPaid) {
+        if (expense.shouldScheduleReminder) {
+          final id = getBillNotificationId(expense.id);
+          scheduledIds.add(id);
           await scheduleBillReminder(expense);
         } else {
           await cancelBillReminder(expense.id);
@@ -195,6 +292,7 @@ class NotificationService {
     } catch (e) {
       debugPrint('[NotificationService] Error in rescheduleBillReminders: $e');
     }
+    return scheduledIds;
   }
 
   tz.TZDateTime? _getNextScheduledTimeForExpense(
@@ -202,52 +300,32 @@ class NotificationService {
     int hour = 8,
     int minute = 0,
   }) {
-    final now = tz.TZDateTime.now(tz.local);
-    final fromDate = DateTime(now.year, now.month, now.day);
-    final nextOccur = expense.getNextOccurrence(fromDate);
-    if (nextOccur == null) return null;
-
-    tz.TZDateTime scheduled = tz.TZDateTime(
-      tz.local,
-      nextOccur.year,
-      nextOccur.month,
-      nextOccur.day,
-      hour,
-      minute,
+    final nowTz = tz.TZDateTime.now(tz.local);
+    final nowLocal = DateTime(
+      nowTz.year,
+      nowTz.month,
+      nowTz.day,
+      nowTz.hour,
+      nowTz.minute,
+      nowTz.second,
     );
+    final nextDt = computeNextBillReminderDateTime(
+      expense,
+      now: nowLocal,
+      hour: hour,
+      minute: minute,
+    );
+    if (nextDt == null) return null;
 
-    if (scheduled.isBefore(now)) {
-      final isSameDay =
-          nextOccur.year == now.year &&
-          nextOccur.month == now.month &&
-          nextOccur.day == now.day;
-
-      if (isSameDay) {
-        if (expense.isRepeat || expense.isInterval) {
-          final futureOccur = expense.getNextOccurrence(
-            fromDate.add(const Duration(days: 1)),
-          );
-          if (futureOccur != null) {
-            scheduled = tz.TZDateTime(
-              tz.local,
-              futureOccur.year,
-              futureOccur.month,
-              futureOccur.day,
-              hour,
-              minute,
-            );
-          } else {
-            return null;
-          }
-        } else {
-          scheduled = now.add(const Duration(seconds: 10));
-        }
-      } else {
-        return null;
-      }
-    }
-
-    return scheduled;
+    return tz.TZDateTime(
+      tz.local,
+      nextDt.year,
+      nextDt.month,
+      nextDt.day,
+      nextDt.hour,
+      nextDt.minute,
+      nextDt.second,
+    );
   }
 
   // ── Instant (for testing / confirmation) ─────────────────────────────
@@ -348,6 +426,7 @@ class NotificationService {
     debugPrint('[NotificationService] Current time: ${tz.TZDateTime.now(tz.local)}');
 
     try {
+      final scheduleMode = await _resolveAndroidScheduleMode();
       await flutterLocalNotificationsPlugin.zonedSchedule(
         id: id,
         title: title,
@@ -363,7 +442,7 @@ class NotificationService {
           ),
           iOS: DarwinNotificationDetails(),
         ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         matchDateTimeComponents: DateTimeComponents.time,
       );
       debugPrint('[NotificationService] zonedSchedule() completed successfully');

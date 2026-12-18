@@ -44,7 +44,7 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
 
   Future<void> _loadData() async {
     final targets = await SpendingPlannerService.getTargets();
-    final expenses = await SpendingPlannerService.getPlannedExpenses();
+    final expenses = await SpendingPlannerService.getPlannedExpenses(targets: targets);
     if (mounted) {
       setState(() {
         _targets = targets;
@@ -53,6 +53,9 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
       });
     }
   }
+
+  DateTime get _currentCycleStart =>
+      SpendingPlannerService.resolveCycleWindow(_targets).cycleStart;
 
   @override
   Widget build(BuildContext context) {
@@ -680,8 +683,16 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l10n = context.l10n;
 
-    final isReceived = target.isReceivedForDate(DateTime.now());
-    final nextOccur = target.getNextOccurrence(DateTime.now());
+    final now = DateTime.now();
+    final isReceived = target.isReceivedInCycle(
+      cycleStart: _currentCycleStart,
+      referenceDate: now,
+    );
+    final nextOccur = SpendingPlannerService.getEffectiveTargetNextOccurrence(
+      target,
+      _targets,
+      currentDate: now,
+    );
     final formattedNext = nextOccur != null
         ? DateFormat('d MMM yyyy', l10n.dateLocaleCode).format(nextOccur)
         : (l10n.isIndonesian ? 'Sudah lewat' : 'Passed');
@@ -907,7 +918,10 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
   void _showTargetOptionsBottomSheet(BuildContext context, FinancialTarget target) {
     final cs = Theme.of(context).colorScheme;
     final l10n = context.l10n;
-    final isReceived = target.isReceivedForDate(DateTime.now());
+    final isReceived = target.isReceivedInCycle(
+      cycleStart: _currentCycleStart,
+      referenceDate: DateTime.now(),
+    );
 
     showModalBottomSheet(
       context: context,
@@ -1176,8 +1190,16 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l10n = context.l10n;
 
-    final isPaid = expense.isPaidForDate(DateTime.now());
-    final nextOccur = expense.getNextOccurrence(DateTime.now());
+    final now = DateTime.now();
+    final cycleStart = _currentCycleStart;
+    final isPaid = expense.isPaidInCycle(
+      cycleStart: cycleStart,
+      referenceDate: now,
+    );
+    final nextOccur = expense.getNextOccurrenceInCycle(
+      now,
+      cycleStart: cycleStart,
+    );
     final formattedNext = nextOccur != null
         ? DateFormat('d MMM yyyy', l10n.dateLocaleCode).format(nextOccur)
         : (l10n.isIndonesian ? 'Sudah lewat' : 'Passed');
@@ -1369,7 +1391,10 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
   void _showExpenseOptionsBottomSheet(BuildContext context, PlannedExpense expense) {
     final cs = Theme.of(context).colorScheme;
     final l10n = context.l10n;
-    final isPaid = expense.isPaidForDate(DateTime.now());
+    final isPaid = expense.isPaidInCycle(
+      cycleStart: _currentCycleStart,
+      referenceDate: DateTime.now(),
+    );
 
     showModalBottomSheet(
       context: context,
@@ -1477,7 +1502,10 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
   // ═══════════════════════════════════════════════════════════════════════════
 
   Future<void> _handleToggleReceivedTarget(BuildContext context, FinancialTarget target) async {
-    final isReceived = target.isReceivedForDate(DateTime.now());
+    final isReceived = target.isReceivedInCycle(
+      cycleStart: _currentCycleStart,
+      referenceDate: DateTime.now(),
+    );
     final bool success;
     if (!isReceived) {
       success = await InflowClaimModal.show(context, target);
@@ -1494,7 +1522,10 @@ class _FinancialPlannerPageState extends State<FinancialPlannerPage> with Single
   // ═══════════════════════════════════════════════════════════════════════════
 
   Future<void> _handleTogglePaidExpense(BuildContext context, PlannedExpense expense) async {
-    final isPaid = expense.isPaidForDate(DateTime.now());
+    final isPaid = expense.isPaidInCycle(
+      cycleStart: _currentCycleStart,
+      referenceDate: DateTime.now(),
+    );
     final bool success;
     if (!isPaid) {
       success = await BillPaymentModal.show(context, expense);

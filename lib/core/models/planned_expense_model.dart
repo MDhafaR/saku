@@ -49,6 +49,11 @@ class PlannedExpense {
   bool get isInterval => type == PlannedExpenseType.interval;
   bool get isOnce => type == PlannedExpenseType.once;
 
+  /// Menentukan apakah tagihan ini harus memiliki alarm pengingat terjadwal untuk
+  /// jatuh tempo berikutnya (tetap aktif bagi tagihan berulang meskipun siklus ini sudah lunas).
+  bool get shouldScheduleReminder =>
+      remindNotification && isEnabled && !(isOnce && isPaid);
+
   /// Memeriksa apakah tagihan berulang ini telah lunas untuk tanggal/siklus spesifik [date]
   bool isPaidForDate(DateTime date) {
     if (!isPaid) return false;
@@ -63,6 +68,76 @@ class PlannedExpense {
       return diff >= 0 && diff < interval;
     }
     return isPaid;
+  }
+
+  /// Memeriksa apakah tagihan telah lunas dalam siklus aktif yang dimulai pada [cycleStart].
+  bool isPaidInCycle({
+    required DateTime cycleStart,
+    required DateTime referenceDate,
+  }) {
+    if (!isPaid) return false;
+    if (type == PlannedExpenseType.once) return true;
+    if (paidDate == null) return isPaid;
+
+    final start = DateTime(cycleStart.year, cycleStart.month, cycleStart.day);
+    final ref = DateTime(referenceDate.year, referenceDate.month, referenceDate.day);
+    final paidDay = DateTime(paidDate!.year, paidDate!.month, paidDate!.day);
+
+    if (type == PlannedExpenseType.repeat) {
+      if (!paidDay.isBefore(start)) return true;
+      final targetDay = dayOfMonth ?? 1;
+      final daysInPaidMonth = _getDaysInMonth(paidDay.year, paidDay.month);
+      final scheduledInPaidMonth = DateTime(
+        paidDay.year,
+        paidDay.month,
+        targetDay.clamp(1, daysInPaidMonth),
+      );
+      return !scheduledInPaidMonth.isBefore(start);
+    } else if (type == PlannedExpenseType.interval) {
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+      if (paidDay.isBefore(start)) {
+        final nextAfterPaid = paidDay.add(Duration(days: interval));
+        if (!nextAfterPaid.isBefore(start)) {
+          // Pembayaran dilakukan sebelum siklus ini dimulai, namun masa aktif paket
+          // masih berjalan melampaui awal siklus. Jika jatuh tempo berikutnya berada
+          // di siklus baru (>= start) dan jarak dari paidDay sudah mencapai separuh interval,
+          // anggap belum lunas untuk jatuh tempo siklus baru tersebut.
+          if (nextAfterPaid.difference(paidDay).inDays >= (interval + 1) ~/ 2) {
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
+      final diff = ref.difference(paidDay).inDays;
+      return diff >= 0 && diff < interval;
+    }
+    return isPaid;
+  }
+
+  /// Menghitung tanggal jatuh tempo dalam konteks siklus aktif [cycleStart],
+  /// mengabaikan status lunas milik siklus sebelumnya namun tetap mempertahankan
+  /// anchor tanggal pembayaran terakhir untuk tagihan interval.
+  DateTime? getNextOccurrenceInCycle(
+    DateTime fromDate, {
+    required DateTime cycleStart,
+  }) {
+    if (!isEnabled) return null;
+    final paidInThisCycle = isPaidInCycle(
+      cycleStart: cycleStart,
+      referenceDate: fromDate,
+    );
+    if (!paidInThisCycle && isPaid) {
+      final nextStartDate = (type == PlannedExpenseType.interval && paidDate != null)
+          ? DateTime(paidDate!.year, paidDate!.month, paidDate!.day)
+          : startDate;
+      return copyWith(
+        startDate: nextStartDate,
+        isPaid: false,
+        clearPaidTransaction: true,
+      ).getNextOccurrence(fromDate);
+    }
+    return getNextOccurrence(fromDate);
   }
 
   /// Menghitung tanggal jatuh tempo terdekat berikutnya dari tanggal referensi [fromDate]
@@ -81,10 +156,29 @@ class PlannedExpense {
       if (target.isBefore(refDate)) return null;
       return target;
     } else if (type == PlannedExpenseType.interval) {
-      // Siklus interval setiap N hari
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+
+      // Jika sudah dibayar (memiliki paidDate), masa aktif N hari berikutnya dihitung
+      // penuh sejak tanggal pembayaran aktual (seperti paket data prabayar: bayar lebih
+      // awal maupun terlambat tetap berlaku N hari dari tanggal pengisian).
+      if (isPaid && paidDate != null) {
+        final paidDay = DateTime(paidDate!.year, paidDate!.month, paidDate!.day);
+        var nextFromPaid = paidDay.add(Duration(days: interval));
+        if (!nextFromPaid.isBefore(refDate)) {
+          return nextFromPaid;
+        }
+        final extraDays = refDate.difference(nextFromPaid).inDays;
+        final extraIntervals = extraDays ~/ interval;
+        nextFromPaid = nextFromPaid.add(Duration(days: extraIntervals * interval));
+        if (nextFromPaid.isBefore(refDate)) {
+          nextFromPaid = nextFromPaid.add(Duration(days: interval));
+        }
+        return nextFromPaid;
+      }
+
+      // Siklus interval setiap N hari saat belum dibayar
       final baseDate = startDate ?? createdAt;
       final base = DateTime(baseDate.year, baseDate.month, baseDate.day);
-      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
 
       if (base.isAfter(refDate)) {
         return base;
@@ -94,8 +188,7 @@ class PlannedExpense {
       final intervalsPassed = diffDays ~/ interval;
       var candidate = base.add(Duration(days: intervalsPassed * interval));
 
-      // Jika tagihan interval sudah dibayar pada siklus ini (paidDate belum lewat dari interval)
-      if (isPaidForDate(refDate)) {
+      if (isPaid) {
         if (!candidate.isAfter(refDate)) {
           candidate = candidate.add(Duration(days: interval));
         }

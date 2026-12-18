@@ -60,6 +60,44 @@ class FinancialTarget {
     return isReceived;
   }
 
+  /// Memeriksa apakah target pemasukan telah diterima dalam siklus aktif
+  /// yang dimulai sejak [cycleStart].
+  bool isReceivedInCycle({
+    required DateTime cycleStart,
+    required DateTime referenceDate,
+  }) {
+    if (!isReceived) return false;
+    if (type == FinancialTargetType.once) return true;
+    if (receivedDate == null) return isReceived;
+
+    final start = DateTime(cycleStart.year, cycleStart.month, cycleStart.day);
+    final ref = DateTime(referenceDate.year, referenceDate.month, referenceDate.day);
+    final recDay = DateTime(receivedDate!.year, receivedDate!.month, receivedDate!.day);
+
+    if (type == FinancialTargetType.repeat) {
+      if (!recDay.isBefore(start)) return true;
+      final targetDay = dayOfMonth ?? 1;
+      final daysInRecMonth = _getDaysInMonth(recDay.year, recDay.month);
+      final scheduledInRecMonth = DateTime(
+        recDay.year,
+        recDay.month,
+        targetDay.clamp(1, daysInRecMonth),
+      );
+      return !scheduledInRecMonth.isBefore(start);
+    } else if (type == FinancialTargetType.interval) {
+      final interval = (intervalDays != null && intervalDays! > 0) ? intervalDays! : 28;
+      if (recDay.isBefore(start)) {
+        final rawNext = getNextOccurrence(ref);
+        if (rawNext != null && rawNext.difference(recDay).inDays >= (interval + 1) ~/ 2) {
+          return false;
+        }
+      }
+      final diff = ref.difference(recDay).inDays;
+      return diff >= 0 && diff < interval;
+    }
+    return isReceived;
+  }
+
   /// Menghitung tanggal kejadian terdekat berikutnya dari tanggal referensi [fromDate]
   DateTime? getNextOccurrence(DateTime fromDate) {
     if (!isEnabled) return null;

@@ -76,8 +76,184 @@ class SpendingPlannerService {
   // 1. Target Pemasukan & Gajian (Inflows)
   // ═══════════════════════════════════════════════════════════════════════════
 
+  /// Menentukan jendela siklus aktif `[cycleStart, primaryDate)` berdasarkan daftar target.
+  static ({
+    FinancialTarget? primaryTarget,
+    DateTime? primaryDate,
+    DateTime cycleStart,
+  }) resolveCycleWindow(
+    List<FinancialTarget> targets, {
+    DateTime? currentDate,
+  }) {
+    final now = currentDate ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final activeTargets = targets.where((t) => t.isEnabled).toList();
+
+    FinancialTarget? primaryTarget;
+    DateTime? primaryDate;
+
+    for (final t in activeTargets) {
+      if (t.isPrimaryAnchor) {
+        final nextOccur = _getAnchorTargetDate(t, today);
+        if (nextOccur != null) {
+          primaryTarget = t;
+          primaryDate = nextOccur;
+          break;
+        }
+      }
+    }
+
+    if (primaryTarget == null || primaryDate == null) {
+      DateTime? nearestDate;
+      FinancialTarget? nearestTarget;
+
+      for (final t in activeTargets) {
+        final nextOccur = _getAnchorTargetDate(t, today);
+        if (nextOccur == null) continue;
+        if (nearestDate == null || nextOccur.isBefore(nearestDate)) {
+          nearestDate = nextOccur;
+          nearestTarget = t;
+        }
+      }
+
+      primaryTarget = nearestTarget;
+      primaryDate = nearestDate;
+    }
+
+    if (primaryTarget == null || primaryDate == null) {
+      return (
+        primaryTarget: null,
+        primaryDate: null,
+        cycleStart: DateTime(today.year, today.month, 1),
+      );
+    }
+
+    DateTime cycleStart;
+    if (primaryTarget.type == FinancialTargetType.repeat) {
+      final targetDay = primaryTarget.dayOfMonth ?? 1;
+      final prevAnchor = _previousRepeatDate(primaryDate, targetDay);
+      cycleStart = prevAnchor;
+      if (primaryTarget.isReceived && primaryTarget.receivedDate != null) {
+        final recDay = DateTime(
+          primaryTarget.receivedDate!.year,
+          primaryTarget.receivedDate!.month,
+          primaryTarget.receivedDate!.day,
+        );
+        final prevPrevAnchor = _previousRepeatDate(prevAnchor, targetDay);
+        if (recDay.isBefore(prevAnchor) && recDay.isAfter(prevPrevAnchor)) {
+          cycleStart = recDay;
+        }
+      }
+    } else if (primaryTarget.type == FinancialTargetType.interval) {
+      final interval = (primaryTarget.intervalDays != null && primaryTarget.intervalDays! > 0)
+          ? primaryTarget.intervalDays!
+          : 28;
+      final prevAnchor = primaryDate.subtract(Duration(days: interval));
+      cycleStart = prevAnchor;
+      if (primaryTarget.isReceived && primaryTarget.receivedDate != null) {
+        final recDay = DateTime(
+          primaryTarget.receivedDate!.year,
+          primaryTarget.receivedDate!.month,
+          primaryTarget.receivedDate!.day,
+        );
+        final prevPrevAnchor = prevAnchor.subtract(Duration(days: interval));
+        if (recDay.isBefore(prevAnchor) && recDay.isAfter(prevPrevAnchor)) {
+          cycleStart = recDay;
+        }
+      }
+    } else {
+      cycleStart = DateTime(today.year, today.month, 1);
+    }
+
+    return (
+      primaryTarget: primaryTarget,
+      primaryDate: primaryDate,
+      cycleStart: cycleStart,
+    );
+  }
+
+  /// Menghitung tanggal kejadian berikutnya untuk sebuah target dengan memperhitungkan
+  /// bila target anchor sudah diterima lebih awal sebelum tanggal jadwalnya.
+  static DateTime? getEffectiveTargetNextOccurrence(
+    FinancialTarget target,
+    List<FinancialTarget> allTargets, {
+    DateTime? currentDate,
+  }) {
+    final now = currentDate ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (target.isPrimaryAnchor) {
+      return _getAnchorTargetDate(target, today);
+    }
+    final cycle = resolveCycleWindow(allTargets, currentDate: today);
+    if (target.isReceivedInCycle(cycleStart: cycle.cycleStart, referenceDate: today)) {
+      final rawNext = target.getNextOccurrence(today);
+      if (rawNext != null && rawNext.isAfter(today) && target.type == FinancialTargetType.repeat) {
+        return _nextRepeatDate(rawNext, target.dayOfMonth ?? 1);
+      }
+      if (rawNext != null && rawNext.isAfter(today) && target.type == FinancialTargetType.interval) {
+        final interval = (target.intervalDays != null && target.intervalDays! > 0)
+            ? target.intervalDays!
+            : 28;
+        return rawNext.add(Duration(days: interval));
+      }
+    }
+    return target.getNextOccurrence(today);
+  }
+
+  static DateTime? _getAnchorTargetDate(FinancialTarget t, DateTime today) {
+    if (!t.isEnabled) return null;
+    final rawNext = t.getNextOccurrence(today);
+    if (rawNext == null) return null;
+
+    if (t.isReceived && t.receivedDate != null && rawNext.isAfter(today)) {
+      final recDay = DateTime(
+        t.receivedDate!.year,
+        t.receivedDate!.month,
+        t.receivedDate!.day,
+      );
+      if (t.type == FinancialTargetType.repeat) {
+        final targetDay = t.dayOfMonth ?? 1;
+        final prevAnchor = _previousRepeatDate(rawNext, targetDay);
+        if (recDay.isAfter(prevAnchor)) {
+          return _nextRepeatDate(rawNext, targetDay);
+        }
+      } else if (t.type == FinancialTargetType.interval) {
+        final interval = (t.intervalDays != null && t.intervalDays! > 0)
+            ? t.intervalDays!
+            : 28;
+        final prevAnchor = rawNext.subtract(Duration(days: interval));
+        if (recDay.isAfter(prevAnchor)) {
+          return rawNext.add(Duration(days: interval));
+        }
+      }
+    }
+    return rawNext;
+  }
+
+  static DateTime _previousRepeatDate(DateTime anchorDate, int targetDay) {
+    int prevMonth = anchorDate.month - 1;
+    int prevYear = anchorDate.year;
+    if (prevMonth < 1) {
+      prevMonth = 12;
+      prevYear--;
+    }
+    final maxDays = DateTime(prevYear, prevMonth + 1, 0).day;
+    return DateTime(prevYear, prevMonth, targetDay.clamp(1, maxDays));
+  }
+
+  static DateTime _nextRepeatDate(DateTime anchorDate, int targetDay) {
+    int nextMonth = anchorDate.month + 1;
+    int nextYear = anchorDate.year;
+    if (nextMonth > 12) {
+      nextMonth = 1;
+      nextYear++;
+    }
+    final maxDays = DateTime(nextYear, nextMonth + 1, 0).day;
+    return DateTime(nextYear, nextMonth, targetDay.clamp(1, maxDays));
+  }
+
   /// Mengambil semua daftar target pemasukan dari penyimpanan lokal
-  static Future<List<FinancialTarget>> getTargets() async {
+  static Future<List<FinancialTarget>> getTargets({DateTime? currentDate}) async {
     final prefs = await SharedPreferences.getInstance();
     final rawJson = prefs.getString(_targetsStorageKey);
 
@@ -103,33 +279,23 @@ class SpendingPlannerService {
       final List<dynamic> list = json.decode(rawJson) as List<dynamic>;
       final targets = list.map((item) => FinancialTarget.fromMap(item as Map<String, dynamic>)).toList();
 
-      // Rollover Bulanan Otomatis:
-      // Jika target berulang (repeat) sudah diterima (isReceived = true) pada bulan lalu,
-      // reset isReceived menjadi false agar kembali aktif sebagai target pemasukan di bulan baru.
-      final now = DateTime.now();
+      // Rollover Siklus Otomatis berbasis Anchor aktif (bukan sekadar pergantian bulan kalender):
+      final now = currentDate ?? DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final cycle = resolveCycleWindow(targets, currentDate: today);
       bool hasRollover = false;
 
       for (int i = 0; i < targets.length; i++) {
         final t = targets[i];
         if (!t.isReceived || t.receivedDate == null) continue;
+        if (t.type == FinancialTargetType.once) continue;
 
-        if (t.type == FinancialTargetType.repeat) {
-          if (now.year > t.receivedDate!.year || (now.year == t.receivedDate!.year && now.month > t.receivedDate!.month)) {
-            targets[i] = t.copyWith(
-              isReceived: false,
-              clearReceivedTransaction: true,
-            );
-            hasRollover = true;
-          }
-        } else if (t.type == FinancialTargetType.interval) {
-          final interval = (t.intervalDays != null && t.intervalDays! > 0) ? t.intervalDays! : 28;
-          if (now.difference(t.receivedDate!).inDays >= interval) {
-            targets[i] = t.copyWith(
-              isReceived: false,
-              clearReceivedTransaction: true,
-            );
-            hasRollover = true;
-          }
+        if (!t.isReceivedInCycle(cycleStart: cycle.cycleStart, referenceDate: today)) {
+          targets[i] = t.copyWith(
+            isReceived: false,
+            clearReceivedTransaction: true,
+          );
+          hasRollover = true;
         }
       }
 
@@ -226,13 +392,17 @@ class SpendingPlannerService {
 
   /// Mengambil daftar target pemasukan yang jatuh tempo pada hari ini dan belum diterima
   static Future<List<FinancialTarget>> getInflowsDueToday({DateTime? currentDate}) async {
-    final today = currentDate ?? DateTime.now();
-    final allTargets = await getTargets();
+    final now = currentDate ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final allTargets = await getTargets(currentDate: today);
+    final cycle = resolveCycleWindow(allTargets, currentDate: today);
 
     return allTargets.where((t) {
       if (!t.isEnabled || t.amount <= 0) return false;
-      // Abaikan jika sudah diterima untuk siklus hari ini
-      if (t.isReceivedForDate(today)) return false;
+      // Abaikan jika sudah diterima untuk siklus berjalan
+      if (t.isReceivedInCycle(cycleStart: cycle.cycleStart, referenceDate: today)) {
+        return false;
+      }
 
       if (t.type == FinancialTargetType.repeat) {
         return t.dayOfMonth == today.day;
@@ -254,7 +424,10 @@ class SpendingPlannerService {
   // ═══════════════════════════════════════════════════════════════════════════
 
   /// Mengambil semua daftar pengeluaran terencana dari penyimpanan lokal
-  static Future<List<PlannedExpense>> getPlannedExpenses() async {
+  static Future<List<PlannedExpense>> getPlannedExpenses({
+    DateTime? currentDate,
+    List<FinancialTarget>? targets,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final rawJson = prefs.getString(_expensesStorageKey);
 
@@ -266,31 +439,31 @@ class SpendingPlannerService {
       final List<dynamic> list = json.decode(rawJson) as List<dynamic>;
       final expenses = list.map((item) => PlannedExpense.fromMap(item as Map<String, dynamic>)).toList();
 
-      // Periksa apakah ada tagihan berulang yang masa lunasnya telah lewat (bergulir ke bulan baru)
-      final now = DateTime.now();
+      // Periksa rollover tagihan berulang terhadap siklus aktif (cycleStart)
+      final now = currentDate ?? DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final activeTargets = targets ?? await getTargets(currentDate: today);
+      final cycle = resolveCycleWindow(activeTargets, currentDate: today);
       bool hasRollover = false;
+
       for (int i = 0; i < expenses.length; i++) {
         final exp = expenses[i];
         if (!exp.isPaid || exp.paidDate == null) continue;
+        if (exp.type == PlannedExpenseType.once) continue;
 
-        if (exp.type == PlannedExpenseType.repeat) {
-          // Jika paidDate berada di bulan/tahun sebelum bulan berjalan, reset status isPaid
-          // agar kembali aktif sebagai komitmen bulan baru
-          if (now.year > exp.paidDate!.year || (now.year == exp.paidDate!.year && now.month > exp.paidDate!.month)) {
-            expenses[i] = exp.copyWith(
-              isPaid: false,
-              clearPaidTransaction: true,
-            );
-            hasRollover = true;
-          }
-        } else if (exp.type == PlannedExpenseType.interval) {
-          final interval = (exp.intervalDays != null && exp.intervalDays! > 0) ? exp.intervalDays! : 28;
-          if (now.difference(exp.paidDate!).inDays >= interval) {
-            expenses[i] = exp.copyWith(
-              isPaid: false,
-              clearPaidTransaction: true,
-            );
-            hasRollover = true;
+        if (!exp.isPaidInCycle(cycleStart: cycle.cycleStart, referenceDate: today)) {
+          final nextStartDate = (exp.type == PlannedExpenseType.interval && exp.paidDate != null)
+              ? DateTime(exp.paidDate!.year, exp.paidDate!.month, exp.paidDate!.day)
+              : exp.startDate;
+          final rolled = exp.copyWith(
+            startDate: nextStartDate,
+            isPaid: false,
+            clearPaidTransaction: true,
+          );
+          expenses[i] = rolled;
+          hasRollover = true;
+          if (rolled.shouldScheduleReminder) {
+            await NotificationService().scheduleBillReminder(rolled);
           }
         }
       }
@@ -323,8 +496,8 @@ class SpendingPlannerService {
     }
     await saveAllPlannedExpenses(current);
 
-    // Sinkronisasi pengingat notifikasi
-    if (expense.remindNotification && expense.isEnabled && !expense.isPaid) {
+    // Sinkronisasi pengingat notifikasi (tetap jadwalkan siklus berikutnya untuk tagihan berulang)
+    if (expense.shouldScheduleReminder) {
       await NotificationService().scheduleBillReminder(expense);
     } else {
       await NotificationService().cancelBillReminder(expense.id);
@@ -348,7 +521,7 @@ class SpendingPlannerService {
       current[index] = updated;
       await saveAllPlannedExpenses(current);
 
-      if (updated.remindNotification && updated.isEnabled && !updated.isPaid) {
+      if (updated.shouldScheduleReminder) {
         await NotificationService().scheduleBillReminder(updated);
       } else {
         await NotificationService().cancelBillReminder(id);
@@ -381,9 +554,14 @@ class SpendingPlannerService {
       current[index] = updated;
       await saveAllPlannedExpenses(current);
 
-      if (updated.remindNotification && updated.isEnabled && !updated.isPaid) {
+      if (isPaid) {
+        // Bersihkan notifikasi jatuh tempo hari ini yang mungkin masih tampil di status bar,
+        // lalu langsung jadwalkan alarm untuk tanggal jatuh tempo siklus berikutnya.
+        await NotificationService().cancelBillReminder(id);
+      }
+      if (updated.shouldScheduleReminder) {
         await NotificationService().scheduleBillReminder(updated);
-      } else {
+      } else if (!isPaid) {
         await NotificationService().cancelBillReminder(id);
       }
     }
@@ -393,11 +571,15 @@ class SpendingPlannerService {
   static Future<List<PlannedExpense>> getBillsDueToday({DateTime? currentDate}) async {
     final now = currentDate ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final all = await getPlannedExpenses();
+    final targets = await getTargets(currentDate: today);
+    final cycle = resolveCycleWindow(targets, currentDate: today);
+    final all = await getPlannedExpenses(currentDate: today, targets: targets);
 
     return all.where((e) {
-      if (!e.isEnabled || e.isPaidForDate(today)) return false;
-      final next = e.getNextOccurrence(today);
+      if (!e.isEnabled || e.isPaidInCycle(cycleStart: cycle.cycleStart, referenceDate: today)) {
+        return false;
+      }
+      final next = e.getNextOccurrenceInCycle(today, cycleStart: cycle.cycleStart);
       if (next == null) return false;
       return next.year == today.year && next.month == today.month && next.day == today.day;
     }).toList();
@@ -438,43 +620,11 @@ class SpendingPlannerService {
       );
     }
 
-    // 1. Tentukan Primary Target (Anchor Horizon)
-    // Prioritas:
-    // a. Target yang ditandai isPrimaryAnchor == true
-    // b. Jika tidak ada anchor eksplisit, gunakan target terdekat berikutnya
-    FinancialTarget? primaryTarget;
-    DateTime? primaryDate;
-
-    // Cek target yang ditandai primary anchor
-    for (final t in activeTargets) {
-      if (t.isPrimaryAnchor) {
-        final nextOccur = t.getNextOccurrence(today);
-        if (nextOccur != null) {
-          primaryTarget = t;
-          primaryDate = nextOccur;
-          break;
-        }
-      }
-    }
-
-    // Jika tidak ada target berlabel primary anchor, cari target terdekat berikutnya
-    if (primaryTarget == null || primaryDate == null) {
-      DateTime? nearestDate;
-      FinancialTarget? nearestTarget;
-
-      for (final t in activeTargets) {
-        final nextOccur = t.getNextOccurrence(today);
-        if (nextOccur == null) continue;
-
-        if (nearestDate == null || nextOccur.isBefore(nearestDate)) {
-          nearestDate = nextOccur;
-          nearestTarget = t;
-        }
-      }
-
-      primaryTarget = nearestTarget;
-      primaryDate = nearestDate;
-    }
+    // 1. Tentukan Primary Target & Jendela Siklus Aktif [cycleStart, primaryDate)
+    final cycle = resolveCycleWindow(targets, currentDate: today);
+    final FinancialTarget? primaryTarget = cycle.primaryTarget;
+    final DateTime? primaryDate = cycle.primaryDate;
+    final DateTime cycleStart = cycle.cycleStart;
 
     if (primaryTarget == null || primaryDate == null) {
       return RunwayCalculationResult(
@@ -498,27 +648,32 @@ class SpendingPlannerService {
 
     // 2. Kumpulkan Pemasukan Antara (Intermediate Inflows) sebelum primary horizon
     final List<FinancialTarget> intermediateInflows = [];
+    final Map<String, DateTime> inflowOccurrences = {};
     double totalUpcomingInflows = 0.0;
 
     for (final t in activeTargets) {
       if (t.id == primaryTarget.id) continue;
-      if (t.isReceivedForDate(today)) continue;
+      if (t.isReceivedInCycle(cycleStart: cycleStart, referenceDate: today)) continue;
       final occ = t.getNextOccurrence(today);
       if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
         intermediateInflows.add(t);
+        inflowOccurrences[t.id] = occ;
         totalUpcomingInflows += t.amount;
       }
     }
 
     // 3. Kumpulkan Pengeluaran Antara (Intermediate Outflows) sebelum primary horizon
     final List<PlannedExpense> intermediateOutflows = [];
+    final Map<String, DateTime> outflowOccurrences = {};
     double totalUpcomingOutflows = 0.0;
 
     for (final exp in plannedExpenses) {
-      if (!exp.isEnabled || exp.isPaidForDate(today)) continue;
-      final occ = exp.getNextOccurrence(today);
+      if (!exp.isEnabled) continue;
+      if (exp.isPaidInCycle(cycleStart: cycleStart, referenceDate: today)) continue;
+      final occ = exp.getNextOccurrenceInCycle(today, cycleStart: cycleStart);
       if (occ != null && (occ.isAfter(today) || occ.isAtSameMomentAs(today)) && occ.isBefore(primaryDate)) {
         intermediateOutflows.add(exp);
+        outflowOccurrences[exp.id] = occ;
         totalUpcomingOutflows += exp.amount;
       }
     }
@@ -581,7 +736,7 @@ class SpendingPlannerService {
     // Gabungkan event-event antara
     final List<Map<String, dynamic>> rawEvents = [];
     for (final inf in intermediateInflows) {
-      final occ = inf.getNextOccurrence(today)!;
+      final occ = inflowOccurrences[inf.id] ?? inf.getNextOccurrence(today)!;
       rawEvents.add({
         'date': occ,
         'title': inf.title,
@@ -592,7 +747,8 @@ class SpendingPlannerService {
     }
 
     for (final out in intermediateOutflows) {
-      final occ = out.getNextOccurrence(today)!;
+      final occ = outflowOccurrences[out.id] ??
+          out.getNextOccurrenceInCycle(today, cycleStart: cycleStart)!;
       rawEvents.add({
         'date': occ,
         'title': out.title,
@@ -639,7 +795,16 @@ class SpendingPlannerService {
     RunwayStatus status;
     String advice;
 
-    final bool isPaydayToday = primaryTarget.isRepeat && primaryTarget.dayOfMonth == today.day;
+    final bool isPaydayToday =
+        (primaryTarget.isRepeat && primaryTarget.dayOfMonth == today.day) ||
+        (primaryTarget.isReceived &&
+            primaryTarget.receivedDate != null &&
+            DateTime(
+                  primaryTarget.receivedDate!.year,
+                  primaryTarget.receivedDate!.month,
+                  primaryTarget.receivedDate!.day,
+                ) ==
+                today);
 
     if (effectivePool <= 0) {
       status = RunwayStatus.tight;

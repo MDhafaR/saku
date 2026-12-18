@@ -65,11 +65,16 @@ class SakuHomeWidgetService {
       final db = database ?? locator<AppDatabase>();
       final allWallets = wallets ?? await db.walletDao.getAllWallets();
       final allTargets = targets ?? await SpendingPlannerService.getTargets();
+      final allExpenses = await SpendingPlannerService.getPlannedExpenses(targets: allTargets);
 
       final visibleWallets = allWallets.where((w) => !w.isHidden).toList();
       final totalBalance = visibleWallets.fold<double>(0.0, (sum, w) => sum + w.currentBalance);
 
-      final calc = SpendingPlannerService.calculateRunway(allTargets, totalBalance);
+      final calc = SpendingPlannerService.calculateRunway(
+        allTargets,
+        totalBalance,
+        plannedExpenses: allExpenses,
+      );
 
       final formattedDaily = CurrencyFormatter.format(calc.dailyAllowance.toStringAsFixed(0));
       final formattedTotal = CurrencyFormatter.format(totalBalance.toStringAsFixed(0));

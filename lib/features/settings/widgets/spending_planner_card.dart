@@ -3,6 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/models/financial_target_model.dart';
+import '../../../../core/models/planned_expense_model.dart';
 import '../../../../core/presentation/components/saku_card.dart';
 import '../../../../core/services/spending_planner_service.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -24,6 +25,7 @@ class SpendingPlannerCard extends StatefulWidget {
 
 class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
   List<FinancialTarget> _targets = [];
+  List<PlannedExpense> _expenses = [];
   bool _isLoading = true;
 
   @override
@@ -34,9 +36,11 @@ class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
 
   Future<void> _loadTargets() async {
     final targets = await SpendingPlannerService.getTargets();
+    final expenses = await SpendingPlannerService.getPlannedExpenses(targets: targets);
     if (mounted) {
       setState(() {
         _targets = targets;
+        _expenses = expenses;
         _isLoading = false;
       });
     }
@@ -56,6 +60,7 @@ class _SpendingPlannerCardState extends State<SpendingPlannerCard> {
     final calculation = SpendingPlannerService.calculateRunway(
       _targets,
       widget.totalBalance,
+      plannedExpenses: _expenses,
     );
 
     // Color theme based on calculation status
